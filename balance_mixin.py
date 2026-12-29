@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from typing import Any
 
@@ -20,6 +21,7 @@ class BalanceMixin:
     """BalanceMixin：只承载方法，不定义 __init__；由 main.QQWatchdogPlugin 多继承。"""
 
     # 以下成员由 QQWatchdogPlugin.__init__ 或其他 Mixin 提供：仅作类型声明，运行期不赋值。
+    store: Any
     _balance_task: Any
     _cfg: Any
     _maintenance_active: Any
@@ -265,23 +267,27 @@ class BalanceMixin:
                     total = float(raw_total)
                 except (TypeError, ValueError):
                     continue
-                if total <= threshold and (lowest is None or total < lowest[1]):
+                if (
+                    math.isfinite(total)
+                    and total <= threshold
+                    and (lowest is None or total < lowest[1])
+                ):
                     lowest = (str(entry.get("currency") or "CNY"), total)
         return lowest
 
     async def _maybe_alert_low_balance(self, results: list[dict[str, Any]]) -> None:
         """任一账户余额 ≤ 阈值时经现有渠道告警；同一 Provider 受告警冷却约束。"""
         threshold = self._balance_threshold()
-        alerted = getattr(self, "_balance_alerted", None)
-        if not isinstance(alerted, dict):
-            alerted = {}
-            self._balance_alerted = alerted
         if threshold <= 0:
+            meta = self.store.get_meta()
+            if meta.pop("balance_alerts", None) is not None:
+                self.store.set_meta(meta)
             return
         if self._maintenance_active() or self._quiet_now():
             return
         now = time.time()
-        cooldown = max(60, _safe_int(self._cfg("alert_cooldown", 600), 600))
+        cooldown = max(60, _safe_int(self._cfg("balance_alert_cooldown", 21600), 21600))
+        alerted = self.store.get_meta().get("balance_alerts", {})
         for item in results:
             if not isinstance(item, dict):
                 continue
@@ -290,7 +296,18 @@ class BalanceMixin:
                 continue
             low = self._lowest_balance(item, threshold)
             if low is None:
+                if pid not in alerted or not self._confirmed_above(item, threshold):
+                    continue
+                name = str(item.get("name") or pid)
+                if self._cfg("balance_recovery_enable", False):
+                    await self._send_rendered(
+                        "balance_recover",
+                        f"看门狗：模型余额恢复（{name}）",
+                        f"{name} 所有账户余额已高于阈值 {threshold:g}。\n{_fmt_ts(now)}",
+                        name,
+                    )
                 alerted.pop(pid, None)
+                self._persist_balance_alerts(alerted)
                 continue
             last = float(alerted.get(pid) or 0.0)
             if last and now - last < cooldown:
@@ -308,6 +325,36 @@ class BalanceMixin:
             )
             await self._send_rendered("balance", title, body, name)
             alerted[pid] = now
+            self._persist_balance_alerts(alerted)
+
+    def _persist_balance_alerts(self, alerts: dict[str, float]) -> None:
+        meta = self.store.get_meta()
+        meta["balance_alerts"] = alerts
+        self.store.set_meta(meta)
+        self.store.flush()
+
+    @staticmethod
+    def _confirmed_above(item: dict[str, Any], threshold: float) -> bool:
+        accounts = item.get("accounts") or [item]
+        for account in accounts:
+            if (
+                not isinstance(account, dict)
+                or not account.get("ok")
+                or not account.get("balances")
+            ):
+                return False
+            for entry in account["balances"]:
+                try:
+                    amount = float(entry["total"])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    return False
+                if (
+                    isinstance(entry["total"], bool)
+                    or not math.isfinite(amount)
+                    or amount <= threshold
+                ):
+                    return False
+        return True
 
     # ------------------------------------------------------------------
     # 命令文案

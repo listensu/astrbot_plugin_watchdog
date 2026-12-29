@@ -89,6 +89,16 @@ class AlertMixin:
                     offline=wk["offline_count"],
                 )
             )
+        if self._cfg("health_daily_enable", False):
+            from .health import summary
+
+            lines.append(
+                summary(
+                    self.store.get_meta().get("server_health", {}),
+                    date_label,
+                    locale.lower().startswith("en"),
+                )
+            )
         return title, "\n".join(lines) if lines else title
 
     async def _render_weekly_summary(

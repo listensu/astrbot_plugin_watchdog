@@ -1434,6 +1434,24 @@ class QQWatchdogPlugin(
                 ),
             ]
         )
+        if "containers" in snap:
+            en = locale.lower().startswith("en")
+            if not snap["containers"]:
+                parts.append(
+                    "\n"
+                    + ("Container data unavailable" if en else "容器采集数据缺失或超时")
+                )
+            for name, c in snap["containers"].items():
+                cpu = "—" if c["cpu"] is None else f"{c['cpu']:.1f}%"
+                uptime = int(snap["container_ts"] - c["started"])
+                status = (
+                    ("Up " if en else "运行 ") + format_duration(max(0, uptime), locale)
+                    if c["running"]
+                    else ("Stopped" if en else "已停止")
+                )
+                parts.append(
+                    f"\n{name} · {status} · CPU {cpu} · {format_bytes(c['memory'])}"
+                )
         nap = snap.get("napcat")
         if nap:
             if nap.get("available"):

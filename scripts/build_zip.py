@@ -23,6 +23,7 @@ WHITELIST = [
     "usage_mixin.py",
     "usage.py",
     "sysinfo.py",
+    "health.py",
     "state_machine.py",
     "platform_health.py",
     "probe.py",

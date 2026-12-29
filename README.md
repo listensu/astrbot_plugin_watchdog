@@ -8,7 +8,9 @@
 
 看门狗会检查 AstrBot 的 QQ（OneBot v11）、Telegram、Discord、Slack、飞书等平台是否在线。掉线时优先通过独立的平台会话发送告警，失败后可转用邮件、Webhook 等渠道。恢复时会通知你本次掉线持续了多久。
 
-**v1.5.0** 支持在看板逐条补发告警、查看渠道送达率和最近 30 条状态变化。重启后可补发错过的报表，还可按需启用 NapCat 资源监控。
+[**v1.5.1 · 容器监控、服务器健康日报与余额恢复通知**](https://github.com/listensu/astrbot_plugin_watchdog/releases/tag/v1.5.1)
+
+在看板和 `/wd_sys` 查看容器状态，设置资源告警，或把昨天的服务器资源峰值加入每日摘要。余额告警现在独立计时，可在余额回升后通知你。分容器部署前请先阅读[采集器接入说明](#接入-astrbot-和-napcat-容器)。
 
 ## ✨ 功能
 
@@ -66,7 +68,11 @@ WebUI → 插件管理 → 看门狗 → 插件配置，常用项如下（完整
 | `weekly_summary_enable` / `weekly_summary_weekday` / `weekly_summary_time` | 关 / `mon` / `09:00` | 每周定时周报（近 7 天与近 30 天可用率/掉线次数/离线时长） |
 | `connectivity_check_enable` / `connectivity_check_urls` / `connectivity_timeout` | 开 / 内置两地址 / 3 | 掉线归因：探测本机外网连通性并写入告警「原因判定」与看板 |
 | `balance_enable` / `balance_refresh_interval` | 开 / 300 | 模型余额查询开关与后台刷新周期（秒，最小 30） |
-| `balance_alert_threshold` | 0 | 任一模型账户余额不高于该值时经现有渠道告警一次（0=关闭，冷却同 `alert_cooldown`） |
+| `balance_alert_threshold` | 0 | 任一模型账户余额不高于该值时经现有渠道告警一次（0=关闭） |
+| `balance_alert_cooldown` / `balance_recovery_enable` | 21600 秒 / 关 | 余额冷却和恢复通知，独立于掉线告警 |
+| `container_monitor_enable` | 关 | 须先部署宿主机采集器 |
+| `health_cpu_threshold` / `health_memory_threshold` / `health_disk_threshold` | 0 | 百分比阈值，分别设为 0 可关闭 |
+| `health_daily_enable` | 关 | 将服务器健康日报并入每日摘要，需同时开启 `daily_summary_enable` |
 | `balance_custom` | `[]` | 自定义厂商余额接口，每项 `名称=URL[|金额路径[|币种[|Token]]]`，见下方「模型余额查询」 |
 | `usage_enable` | 开 | Token 用量统计开关（读取 AstrBot 模型请求账本，不调用外部接口） |
 | `usage_daily_enable` / `usage_daily_time` | 关 / `09:00` | 每日 Token 用量推送开关与发送时间（本地时间 HH:MM） |
@@ -324,9 +330,57 @@ AstrBot 本身不提供余额查询；插件读取 `context.get_all_providers()`
 
 在「设置 → 监控与探活」填写 `NapCat`，或填写实际的独立进程名称。插件按进程名匹配，忽略大小写和 `.exe` 后缀。识别 Node 时还会检查启动参数是否包含 NapCat 标识。显示匹配的进程数量、合计 RSS 和 CPU。首轮只建立 CPU 基线，多核累计值可能超过 100%。需要 psutil，且进程对 AstrBot 可见。分开部署的容器通常无法互相看见进程，未匹配时不会将机器人判为掉线。
 
+## 容器与服务器健康
+
+只需要 CPU、内存、磁盘告警或健康日报时，可以直接使用插件已有的系统采样。AstrBot 运行在容器内时，默认采样范围取决于容器能看到的系统资源。
+
+### 配置告警和日报
+
+1. 在看板「设置」中分别填写 CPU、内存和磁盘的告警阈值。例如填入 `90`、`85`、`85` 表示使用率分别达到 90%、85%、85% 时开始计数。填 `0` 可单独关闭该项。
+2. 连续 3 个新样本达到阈值时提醒一次。以 CPU 阈值 90% 为例，连续 3 个样本降到 85% 或以下时通知恢复。告警遵守维护窗口与静默时段。
+3. 同时开启 `daily_summary_enable` 和 `health_daily_enable`，设置 `daily_summary_time`。插件会把昨日采样时段、样本数、资源峰值和观测到的容器重启次数附在每日摘要末尾。首日可能只有部分时段的数据。
+
+### 接入 AstrBot 和 NapCat 容器
+
+**此功能可选，需要自行部署宿主机采集器。** 插件安装包只提供读取端。宿主机采集器负责将指标写入 `/run/watchdog-metrics/health.json`，建议每 30 秒更新一次。请将整个指标目录以只读方式挂载到 AstrBot 容器，不需要向插件开放 Docker 套接字。
+
+在现有 AstrBot 服务的 `volumes` 列表里追加下面这一行，保留原有数据卷。
+
+```yaml
+- /run/watchdog-metrics:/run/watchdog-metrics:ro
+```
+
+<details>
+<summary>查看 health.json 格式和单位</summary>
+
+下面是示例数据。采集器应使用实时值替换示例中的时间和指标，先写临时文件，再原子替换，避免插件读取到写入一半的数据。
+
+```json
+{
+  "ts": 1800000000,
+  "cpu": 12.5,
+  "memory": 52.3,
+  "disk": 41.6,
+  "containers": {
+    "AstrBot": {"running": true, "cpu": 3.2, "memory": 398458880, "started": 1799996400, "restarts": 0, "oom": false},
+    "NapCat": {"running": true, "cpu": 1.6, "memory": 566231040, "started": 1799992800, "restarts": 1, "oom": false}
+  }
+}
+```
+
+- `ts` 为本次采样的 Unix 时间戳，`started` 为容器最近一次启动的 Unix 时间戳，单位均为秒。
+- 顶层 `cpu`、`memory`、`disk` 为宿主机使用率，范围 0 到 100。容器 `cpu` 按单核 100% 计算，首次采样可以为 `null`。容器 `memory` 使用字节数。
+- 两个容器的键名须为 `AstrBot` 和 `NapCat`。用 `running` 表示是否运行，`restarts` 填入自动重启累计次数，`oom` 表示是否因内存不足而退出。
+
+</details>
+
+确认挂载生效后开启 `container_monitor_enable`，在看板或 `/wd_sys` 中核对两个容器的状态。超过 120 秒没有新数据时，插件会提示采集异常。手动重启也会改变启动时间。AstrBot 自身停止期间不能即时推送，恢复后可对比上次记录。
+
 ## ⚠️ 兼容与升级
 
-从 **v1.4.7** 可直接覆盖安装，原有配置和统计保留。升级后请检查「补发队列」，缺少渠道记录的旧升级告警会暂停补发。
+从 **v1.5.0** 可直接覆盖安装，原有配置和统计保留。若已启用余额告警，请留意新的独立冷却时间。默认每个供应商 6 小时内只提醒一次，重启后继续计时。若希望维持此前间隔，把 `balance_alert_cooldown` 设为原先的秒数（至少 60 秒）。可选的 `balance_recovery_enable` 默认关闭。
+
+从 v1.4.7 升级后请检查「补发队列」，缺少渠道记录的旧升级告警会暂停补发。
 
 | v1.5.0 新配置 | 默认值 | 何时修改 |
 | --- | --- | --- |
@@ -359,6 +413,12 @@ python -m ruff format --isolated --no-cache --check .
 CI 见 `.github/workflows/ci.yml`：ruff、全模块 mypy、看板脚本 `node --check`、白名单打包校验、AstrBot 环境 pytest + 覆盖率门槛（70%）；推送 `v*` tag 时 `release.yml` 自动打包并创建 Release。插件结构：`main.py`（指令/生命周期）、`utils.py` 与 `config_mixin.py`/`watch_mixin.py`/`alert_mixin.py`/`web_mixin.py`（配置/巡检/告警/看板）、`probe.py`（探活）、`platform_health.py`（多平台适配器专用探活）、`state_machine.py`、`dispatcher.py`、`store.py`、`group_watch.py`、`i18n.py`、`notifiers/`、`sysinfo.py`（服务器状态采集）、`balance.py`/`balance_mixin.py`（模型余额）、`usage.py`/`usage_mixin.py`（Token 用量）、`views/status/index.html` + `app.css` + `app.js`（看板拆分，英文界面文案齐全）、`scripts/build_zip.py`、`tests/`。
 
 ## 📜 更新日志
+
+### [v1.5.1 · 容器监控、服务器健康日报与余额恢复通知](https://github.com/listensu/astrbot_plugin_watchdog/releases/tag/v1.5.1)
+
+- 余额提醒采用独立的 6 小时冷却，并在重启后保留记录。可开启恢复通知，只有各账户均成功返回且高于阈值才提醒。
+- 看板和 `/wd_sys` 可展示 AstrBot 与 NapCat 容器的 CPU、内存和运行时长。监控容器停止、自动重启、启动时间变化和采集超时。
+- 可分别设置 CPU、内存和磁盘告警阈值。启用健康日报后，原有每日摘要会附上昨日采样时段、资源峰值和观测到的容器重启次数。
 
 ### [v1.5.0 · 告警恢复、逐条补发与跨日报表](https://github.com/listensu/astrbot_plugin_watchdog/releases/tag/v1.5.0)
 

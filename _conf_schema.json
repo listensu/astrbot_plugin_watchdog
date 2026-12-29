@@ -715,7 +715,7 @@
     "type": "float",
     "default": 0.0,
     "min": 0,
-    "hint": "任一模型账户余额（按厂商返回币种）不高于该值时，经现有告警渠道提醒一次，冷却时间同 alert_cooldown。",
+    "hint": "任一模型账户余额不高于该值时提醒，使用独立的余额告警冷却时间。",
     "collapsed": true
   },
   "balance_custom": {
@@ -841,5 +841,61 @@
     "hint": "留空关闭。填 NapCat 可匹配 NapCat 和带 NapCat 启动标识的 Node 进程。只能查看当前系统或容器内可见的进程。",
     "type": "string",
     "default": ""
+  },
+  "balance_alert_cooldown": {
+    "description": "余额告警冷却（秒）",
+    "hint": "同一供应商持续低余额的提醒间隔，独立于掉线冷却，最低 60 秒。",
+    "type": "int",
+    "default": 21600,
+    "collapsed": true,
+    "min": 60
+  },
+  "balance_recovery_enable": {
+    "description": "余额恢复通知",
+    "hint": "所有账户成功返回且余额均高于阈值后提醒一次。",
+    "type": "bool",
+    "default": false,
+    "collapsed": true
+  },
+  "container_monitor_enable": {
+    "description": "容器监控与重启提醒",
+    "hint": "需宿主机采集器写入只读 /run/watchdog-metrics/health.json。",
+    "type": "bool",
+    "default": false,
+    "collapsed": true
+  },
+  "health_cpu_threshold": {
+    "description": "CPU 使用率告警（%）",
+    "hint": "0 关闭。连续 3 次达到阈值时提醒，连续 3 次回落 5 个百分点后通知恢复。",
+    "type": "int",
+    "default": 0,
+    "collapsed": true,
+    "min": 0,
+    "max": 100
+  },
+  "health_memory_threshold": {
+    "description": "内存 使用率告警（%）",
+    "hint": "0 关闭。连续 3 次达到阈值时提醒，连续 3 次回落 5 个百分点后通知恢复。",
+    "type": "int",
+    "default": 0,
+    "collapsed": true,
+    "min": 0,
+    "max": 100
+  },
+  "health_disk_threshold": {
+    "description": "磁盘 使用率告警（%）",
+    "hint": "0 关闭。连续 3 次达到阈值时提醒，连续 3 次回落 5 个百分点后通知恢复。",
+    "type": "int",
+    "default": 0,
+    "collapsed": true,
+    "min": 0,
+    "max": 100
+  },
+  "health_daily_enable": {
+    "description": "每日摘要附带服务器健康日报",
+    "hint": "需启用每日摘要。统计前一日资源峰值、采样时段及容器重启。",
+    "type": "bool",
+    "default": false,
+    "collapsed": true
   }
 }

@@ -597,7 +597,7 @@ class WatchMixin:
         if sampler is None:
             return
         try:
-            sampler.sample_history()
+            self._latest_system = sampler.sample_history()
         except Exception as exc:  # noqa: BLE001 - 趋势采样失败不影响监控
             self.logger.warning("记录系统趋势采样失败: %s: %s", type(exc).__name__, exc)
 
@@ -662,12 +662,54 @@ class WatchMixin:
                     "定时推送后落盘失败: %s: %s", type(exc).__name__, exc
                 )
 
+    async def _check_server_health(self, now: datetime | None = None) -> None:
+        from .health import METRICS, evaluate, number, read_feed
+
+        containers = bool(self._cfg("container_monitor_enable", False))
+        limits = {
+            k: max(
+                0, min(100, _safe_int(self._cfg("health_" + k + "_threshold", 0), 0))
+            )
+            for k in METRICS
+        }
+        if not (
+            containers
+            or any(limits.values())
+            or self._cfg("health_daily_enable", False)
+        ):
+            return
+        stamp = (now or datetime.now()).timestamp()
+        if containers:
+            sample = await asyncio.to_thread(read_feed)
+        else:
+            snap = getattr(self, "_latest_system", None)
+            if not snap or not snap.get("available"):
+                return
+            sample = {
+                "ts": snap["collected_at"],
+                **{k: number(snap[k]["percent"]) for k in METRICS},
+            }
+        meta = self.store.get_meta()
+        state = meta.setdefault("server_health", {})
+        if not sample and state.get("stale"):
+            return
+        if sample and sample["ts"] == state.get("ts") and not state.get("stale"):
+            return
+        allow = not (self._maintenance_active(now) or self._quiet_now(now))
+        events = evaluate(state, sample, limits, stamp, allow, containers)
+        self.store.set_meta(meta)
+        if events:
+            await self._send_rendered(
+                "health", "看门狗 · 服务器健康提醒", "\n".join(events), "server"
+            )
+
     async def _maybe_scheduled_reports(self, now: datetime | None = None) -> None:
         """发送到点的每日摘要 / 周报（单类异常不影响另一类）。"""
         jobs = (
             ("每日摘要", self._maybe_daily_summary),
             ("周报", self._maybe_weekly_summary),
             ("用量推送", self._maybe_usage_push),
+            ("服务器健康", self._check_server_health),
         )
         for label, fn in jobs:
             try:

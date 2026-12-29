@@ -13,7 +13,7 @@ MOCK = """
 <script>
 const dash = {
   now:1800000000,enabled:true,targets:[{target:"A",state:"ONLINE"}],
-  system:{available:true,napcat:{available:true,count:2,cpu_percent:3,rss_bytes:2000000}},
+  system:{available:true,container_ts:1800000000,containers:{AstrBot:{running:true,started:1799999900,cpu:3.4,memory:503000000,restarts:1}},napcat:{available:true,count:2,cpu_percent:3,rss_bytes:2000000}},
   trend:{},channels:["email"],channel_details:[{key:"email",enabled:true,configured:true}],
   delivery_stats:{email:{sent:4,ok:3,total_ms:160,streak:1}},
   events:[{state:"ONLINE",duration:300,target:"A",ts:1799999999}],
@@ -41,6 +41,7 @@ document.addEventListener("DOMContentLoaded",()=>setTimeout(async()=>{
     check(find("#channelsContent").innerText.includes("75.0%"),"Metrics");
     check(find("#events").innerText.includes("5 min"),"Duration");
     check(find("#sysContent").innerText.includes("NapCat"),"Process");
+    check(find("#sysContent").innerText.includes("Auto restarts 1"),"Container card");
     check(!/[一-龥]/.test(find("#viewDashboard").innerText),"Untranslated: "+find("#viewDashboard").innerText.split("\\n").filter(x=>/[一-龥]/.test(x)));
     find("[data-act=resend]").click();
     await new Promise(r=>setTimeout(r,60));

@@ -335,7 +335,7 @@
     },
     "balance_alert_threshold": {
       "description": "Low balance alert threshold (0 = off)",
-      "hint": "When any model account balance (in vendor currency) is at or below this value, send one alert via existing channels with the alert_cooldown interval."
+      "hint": "Any account at or below this amount triggers a low balance alert. Set the cooldown separately."
     },
     "balance_custom": {
       "description": "Custom vendor balance endpoints (optional)",
@@ -438,6 +438,34 @@
     "napcat_process": {
       "description": "NapCat process name",
       "hint": "Leave empty to disable. NapCat also matches Node processes launched with a NapCat identifier. Only locally visible processes can be measured."
+    },
+    "balance_alert_cooldown": {
+      "description": "Balance alert cooldown (seconds)",
+      "hint": "Minimum 60 seconds per provider, independent of outage alerts."
+    },
+    "balance_recovery_enable": {
+      "description": "Balance recovery notifications",
+      "hint": "Notify once when all accounts return valid balances above the threshold."
+    },
+    "container_monitor_enable": {
+      "description": "Container monitoring and restart alerts",
+      "hint": "Requires a host collector and read-only /run/watchdog-metrics/health.json."
+    },
+    "health_cpu_threshold": {
+      "description": "CPU alert threshold (%)",
+      "hint": "0 disables. Alert after three high samples, recover after three samples five points below the threshold."
+    },
+    "health_memory_threshold": {
+      "description": "Memory alert threshold (%)",
+      "hint": "0 disables. Alert after three high samples, recover after three samples five points below the threshold."
+    },
+    "health_disk_threshold": {
+      "description": "Disk alert threshold (%)",
+      "hint": "0 disables. Alert after three high samples, recover after three samples five points below the threshold."
+    },
+    "health_daily_enable": {
+      "description": "Include server health in the daily digest",
+      "hint": "Enable the daily digest to include yesterday's peaks, sampled period and container restarts."
     }
   },
   "views": {

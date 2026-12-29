@@ -940,6 +940,12 @@ class WebMixin:
             return {"available": False, "reason": "未初始化"}
         try:
             data = sampler.collect()
+            if self._cfg("container_monitor_enable", False):
+                from .health import read_feed
+
+                feed = read_feed()
+                data["containers"] = feed.get("containers", {})
+                data["container_ts"] = feed.get("ts", 0)
             if self._cfg("napcat_process", ""):
                 data["napcat"] = getattr(self, "_napcat_data", None) or {
                     "available": False

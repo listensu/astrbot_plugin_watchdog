@@ -382,7 +382,7 @@
       open: true,
       keys: [
         "enabled", "watch_target", "watch_targets", "service_targets",
-        "napcat_process", "probe_interval", "offline_threshold", "online_threshold",
+        "napcat_process", "container_monitor_enable", "health_cpu_threshold", "health_memory_threshold", "health_disk_threshold", "probe_interval", "offline_threshold", "online_threshold",
         "alert_cooldown", "repeat_alert_interval", "undelivered_retry_interval",
         "heartbeat_timeout", "probe_timeout", "http_status_url", "http_token",
         "connectivity_check_enable", "connectivity_check_urls", "connectivity_timeout",
@@ -394,7 +394,7 @@
       title: "模型余额",
       desc: "读取 AstrBot 已配置的模型提供商并查询账户余额；其他厂商可自定义余额接口",
       open: false,
-      keys: ["balance_enable", "balance_refresh_interval", "balance_alert_threshold", "balance_custom"]
+      keys: ["balance_enable", "balance_refresh_interval", "balance_alert_threshold", "balance_alert_cooldown", "balance_recovery_enable", "balance_custom"]
     },
     {
       id: "usage",
@@ -437,7 +437,7 @@
         "maintenance_windows",
         "escalate_after", "escalate_channels", "escalate_stages",
         "aggregate_alerts", "flap_window", "flap_hits",
-        "report_catchup_hours", "daily_summary_enable", "daily_summary_time",
+        "report_catchup_hours", "daily_summary_enable", "daily_summary_time", "health_daily_enable",
         "weekly_summary_enable", "weekly_summary_weekday", "weekly_summary_time",
         "admins_only"
       ]
@@ -684,6 +684,16 @@
       esc([host.platform, host.python ? "Python " + host.python : ""].filter(Boolean).join(" · "))
     ));
     box.innerHTML = '<div class="sys-grid sys-grid-server">' + cards.join("") + "</div>";
+    if (s.containers) {
+      const rows = Object.entries(s.containers);
+      if (!rows.length) box.insertAdjacentHTML("beforeend", '<div class="napcat-row">'+tr("容器采集数据缺失或超时","Container data missing or stale")+"</div>");
+      rows.forEach(([name, c]) => {
+        const status = c.running ? tr("运行 ","Up ") + fmtDuration(Math.max(0,s.container_ts-c.started)) : tr("已停止","Stopped");
+        const cpu = c.cpu == null ? "—" : Number(c.cpu).toFixed(1)+"%";
+        const info = status+" · CPU "+cpu+" · "+fmtBytes(c.memory)+tr(" · 自动重启 "," · Auto restarts ")+c.restarts;
+        box.insertAdjacentHTML("beforeend", '<div class="napcat-row"><strong>'+esc(name)+'</strong>'+esc(info)+'</div>');
+      });
+    }
     const nap = s.napcat;
     if (nap) {
       const summary = nap.available

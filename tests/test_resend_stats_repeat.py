@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -252,6 +253,8 @@ def _transition(
 
 def test_transition_stats_accumulate_and_stats_command(tmp_path, monkeypatch) -> None:
     """掉线计数 + 恢复时长累计；/wd_stats 输出今日/近 7 天汇总。"""
+    now = datetime(2026, 6, 10, 12, 0).timestamp()
+    monkeypatch.setattr(time, "time", lambda: now)
     p = make_plugin(tmp_path, monkeypatch)
     p._record_transition_stats(
         _transition(WatchState.OFFLINE, WatchState.SUSPECT, event="offline")
@@ -261,7 +264,7 @@ def test_transition_stats_accumulate_and_stats_command(tmp_path, monkeypatch) ->
     bucket = p.store.get_stats()["targets"][p._primary_target]
     assert bucket["days"][today]["offline_count"] == 1
 
-    p.sm.snapshot.offline_since = time.time() - 120
+    now += 120
     dur = p._record_transition_stats(
         _transition(WatchState.ONLINE, WatchState.OFFLINE, event="recover")
     )
@@ -276,6 +279,30 @@ def test_transition_stats_accumulate_and_stats_command(tmp_path, monkeypatch) ->
     assert "今日：掉线 1 次" in text
     assert "近 7 天：掉线 1 次" in text
     assert "最长单次" in text and "平均恢复" in text
+
+
+def test_outage_crossing_midnight_counts_on_start_day(tmp_path, monkeypatch) -> None:
+    start = datetime(2026, 6, 10, 23, 59).timestamp()
+    now = start
+    monkeypatch.setattr(time, "time", lambda: now)
+    p = make_plugin(tmp_path, monkeypatch)
+    p._record_transition_stats(
+        _transition(WatchState.OFFLINE, WatchState.SUSPECT, event="offline")
+    )
+    now += 120
+    assert _day_key(now) != _day_key(start)
+    duration = p._record_transition_stats(
+        _transition(WatchState.ONLINE, WatchState.OFFLINE, event="recover")
+    )
+    days = p.store.get_stats()["targets"][p._primary_target]["days"]
+    assert duration == 120
+    assert days[_day_key(start)]["offline_count"] == 1
+    assert days[_day_key(start)]["recover_count"] == 1
+    assert days[_day_key(start)]["offline_seconds"] == 120
+    assert days.get(_day_key(now), {}).get("recover_count", 0) == 0
+    text = "\n".join(run_cmd(p, "cmd_stats"))
+    assert "今日：掉线 0 次" in text
+    assert "近 7 天：掉线 1 次" in text
 
 
 def test_wd_history_lists_transitions_newest_first(tmp_path, monkeypatch) -> None:
