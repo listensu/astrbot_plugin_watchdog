@@ -55,6 +55,9 @@ class WebMixin:
     _balance_payload: Any
     _build_notifiers: Any
     _cfg: Any
+    _cycle_lock: Any
+    _queue_view: Any
+    _flush_undelivered: Any
     _channel_test_results: Any
     _channels_cfg: Any
     _channels_config_warnings: Any
@@ -226,7 +229,11 @@ class WebMixin:
                     allowed = [str(o) for o in meta["options"]]
                     value = [str(v) for v in value if str(v) in allowed]
                 values[key] = value
-        return {"schema": items, "config": values, "secret_set": secret_set}
+        return {
+            "schema": items,
+            "config": values,
+            "secret_set": secret_set,
+        }
 
     async def _save_settings(
         self,
@@ -339,23 +346,24 @@ class WebMixin:
                 "ok": False,
                 "error": msg("没有可保存的设置项", "no valid settings"),
             }
-        try:
-            for key, val in updated.items():
-                self.config[key] = val
-            save = getattr(self.config, "save_config", None)
-            if callable(save):
-                save()
-        except Exception as exc:  # noqa: BLE001
-            self.logger.warning("保存设置失败: %s", exc)
-            return {
-                "ok": False,
-                "error": (
-                    f"failed to save configuration: {exc}"
-                    if en
-                    else f"保存配置失败: {exc}"
-                ),
-            }
-        self._apply_runtime_config()
+        async with self._cycle_lock:
+            try:
+                for key, val in updated.items():
+                    self.config[key] = val
+                save = getattr(self.config, "save_config", None)
+                if callable(save):
+                    save()
+            except Exception as exc:  # noqa: BLE001
+                self.logger.warning("保存设置失败: %s", exc)
+                return {
+                    "ok": False,
+                    "error": (
+                        f"failed to save configuration: {exc}"
+                        if en
+                        else f"保存配置失败: {exc}"
+                    ),
+                }
+            self._apply_runtime_config()
         try:
             await self._load_secret_fingerprint()
         except Exception as exc:  # noqa: BLE001
@@ -647,9 +655,23 @@ class WebMixin:
             else:
                 self._apply_mute(minutes)
             return {"ok": True, "action": action, "minutes": minutes}
+        if action == "resend":
+            uid = str(payload.get("id") or "")
+            if not uid or not any(row["id"] == uid for row in self._queue_view()):
+                return dict(
+                    ok=False,
+                    action=action,
+                    error="Item no longer pending" if en else "该告警已不在队列中",
+                )
+            counts = await self._flush_undelivered(force=True, item_id=uid)
+            return dict(ok=True, action=action, **counts)
         if action == "test":
             title, body = await self._render_alert("test")
-            await self._send_rendered("test", title, body, "test")
+            status = await self._send_rendered("test", title, body, "test")
+            if status in ("failed", "unavailable"):
+                return dict(
+                    ok=False, action=action, error="Not delivered" if en else "未送达"
+                )
             return {"ok": True, "action": action}
         if action == "test_channel":
             channel = normalize_channel_name(str(payload.get("channel", "") or ""))
@@ -917,7 +939,12 @@ class WebMixin:
         if sampler is None:
             return {"available": False, "reason": "未初始化"}
         try:
-            return sampler.collect()
+            data = sampler.collect()
+            if self._cfg("napcat_process", ""):
+                data["napcat"] = getattr(self, "_napcat_data", None) or {
+                    "available": False
+                }
+            return data
         except Exception as exc:  # noqa: BLE001 - 系统状态采集失败不影响看板主功能
             self.logger.warning("采集服务器状态失败: %s", exc)
             return {"available": False, "reason": str(exc)}
@@ -1106,13 +1133,15 @@ class WebMixin:
                 }
             )
         events: list[dict[str, Any]] = []
-        for item in self._history_events(10):
+        for item in self._history_events(30):
             events.append(
                 {
                     "ts": item.get("ts", 0.0),
                     "target": item.get("target") or self._primary_target,
                     "state": item.get("state", ""),
                     "method": item.get("method", ""),
+                    "duration": item.get("duration", 0),
+                    "cause": item.get("cause", ""),
                     "reason": item.get("reason", ""),
                 }
             )
@@ -1127,6 +1156,8 @@ class WebMixin:
         return {
             "enabled": bool(self._cfg("enabled", True)),
             "targets": targets,
+            "queue": self._queue_view(),
+            "delivery_stats": self.store.get_meta().get("delivery_stats", {}),
             "undelivered": len(self.store.pending_undelivered()),
             "breaker": self._breaker.snapshot(),
             "channels": channels,

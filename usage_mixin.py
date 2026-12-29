@@ -18,8 +18,7 @@ from .usage import local_day_bounds
 from .usage import normalize_period
 from .usage import normalize_row
 from .utils import _fmt_ts
-from .utils import _parse_hhmm
-from .utils import _parse_weekdays
+
 
 _USAGE_TTL = 60.0
 _USAGE_TOP = 5
@@ -55,6 +54,7 @@ class UsageMixin:
     # 以下成员由 QQWatchdogPlugin.__init__ 或其他 Mixin 提供：仅作类型声明，运行期不赋值。
     _usage_task: Any
     _cfg: Any
+    _due_report: Any
     _get_locale_for: Any
     _send_rendered: Any
     context: Any
@@ -128,7 +128,9 @@ class UsageMixin:
         except Exception:  # noqa: BLE001
             pass
 
-    async def _refresh_usage(self, *, force: bool = False) -> dict[str, Any]:
+    async def _refresh_usage(
+        self, *, force: bool = False, report_at: datetime | None = None
+    ) -> dict[str, Any]:
         """读取 chat_usage 并聚合今日 / 昨日 / 近 7 天；返回最新快照。"""
         lock = getattr(self, "_usage_lock", None)
         if lock is None:
@@ -148,7 +150,11 @@ class UsageMixin:
                     "error": "",
                 }
                 return self._usage_payload()
-            bounds = local_day_bounds()
+            bounds = (
+                local_day_bounds(report_at)
+                if report_at is not None
+                else local_day_bounds()
+            )
             rows: list[dict[str, Any]] = []
             error = ""
             getter = getattr(self.context, "get_db", None)
@@ -169,6 +175,8 @@ class UsageMixin:
                 top_sessions=_USAGE_TOP,
                 top_plugins=_USAGE_TOP,
             )
+            if report_at is not None:
+                return dict(summaries, enabled=True, error=error)
             self._usage_cache = {
                 "at": time.time(),
                 "today": summaries["today"],
@@ -278,7 +286,7 @@ class UsageMixin:
     # 定时推送（每日 / 每周）
     # ------------------------------------------------------------------
     async def _render_usage_push(
-        self, kind: str, now: datetime | None = None
+        self, kind: str, now: datetime | None = None, *, historical: bool = False
     ) -> tuple[str, str]:
         """渲染用量推送正文：昨日 + 近 7 天汇总与近 7 天明细。"""
         now = now or datetime.now()
@@ -288,7 +296,9 @@ class UsageMixin:
             "usage_push_daily_title" if kind == "daily" else "usage_push_weekly_title"
         )
         title = t(title_key, locale, date=now.strftime("%Y-%m-%d"))
-        payload = await self._refresh_usage(force=True)
+        payload = await self._refresh_usage(
+            force=True, report_at=now if historical else None
+        )
         if not payload.get("enabled"):
             return title, t("cmd_usage_disabled", locale)
         error = str(payload.get("error") or "")
@@ -349,47 +359,6 @@ class UsageMixin:
         )
 
     async def _maybe_usage_push(self, now: datetime | None = None) -> bool:
-        """到点后发送用量日报 / 周报（各自独立去重）；发送任一返回 True。"""
-        if not self._usage_enabled():
-            return False
-        now = now or datetime.now()
-        today = now.strftime("%Y-%m-%d")
-        meta = self.store.get_meta()
-        changed = False
-        sent = False
-
-        if bool(self._cfg("usage_daily_enable", False)):
-            parsed = _parse_hhmm(self._cfg("usage_daily_time", "09:00"))
-            if (
-                parsed is not None
-                and (now.hour, now.minute) >= parsed
-                and meta.get("usage_daily_date") != today
-            ):
-                title, body = await self._render_usage_push("daily", now)
-                await self._send_rendered("usage_daily", title, body, "usage_daily")
-                meta["usage_daily_date"] = today
-                changed = True
-                sent = True
-                self.logger.info("已发送 Token 用量日报（%s）", today)
-
-        if bool(self._cfg("usage_weekly_enable", False)):
-            weekdays = _parse_weekdays(self._cfg("usage_weekly_weekday", "mon"))
-            if not weekdays:
-                weekdays = {0}
-            parsed = _parse_hhmm(self._cfg("usage_weekly_time", "09:00"))
-            if (
-                parsed is not None
-                and now.weekday() in weekdays
-                and (now.hour, now.minute) >= parsed
-                and meta.get("usage_weekly_date") != today
-            ):
-                title, body = await self._render_usage_push("weekly", now)
-                await self._send_rendered("usage_weekly", title, body, "usage_weekly")
-                meta["usage_weekly_date"] = today
-                changed = True
-                sent = True
-                self.logger.info("已发送 Token 用量周报（%s）", today)
-
-        if changed:
-            self.store.set_meta(meta)
-        return sent
+        daily = await self._due_report("usage_daily", now)
+        weekly = await self._due_report("usage_weekly", now)
+        return daily or weekly

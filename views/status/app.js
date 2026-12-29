@@ -8,6 +8,8 @@
   // 看板文案英文词典：key 为源码中的中文原文/片段，英文模式由 T() 查表替换。
   // 修改或新增界面文案时同步维护此处（tests/test_view_i18n.py 会校验覆盖率）。
   const EN_TEXT = {
+  "事件时间线":"Event timeline",
+  "补发队列":"Retry queue",
   "在线": "Online",
   "离线": "Offline",
   "可疑": "Suspicious",
@@ -334,6 +336,20 @@
 };
   let currentLocale = "zh-CN";
   let langEn = false;
+  const tr = (zh, en) => langEn ? en : zh;
+  let preferredLocale = "";
+  try { preferredLocale = localStorage.getItem("watchdog.view.locale") || ""; } catch (_) {}
+  $("language").addEventListener("click", () => {
+    if (settingsState.busy || settingsState.loading) return;
+    if (settingsState.loaded && isSettingsDirty()) {
+      showToast(tr("请先保存修改再切换语言","Save your changes before switching language."),"error");
+      return;
+    }
+    preferredLocale = langEn ? "zh-CN" : "en-US";
+    try { localStorage.setItem("watchdog.view.locale", preferredLocale); } catch (_) {}
+    applyLocale(preferredLocale);
+    refresh(false);
+  });
   const T = (text) => (langEn && text != null && Object.prototype.hasOwnProperty.call(EN_TEXT, text)) ? EN_TEXT[text] : text;
 
   const STATE_LABELS = {
@@ -366,7 +382,7 @@
       open: true,
       keys: [
         "enabled", "watch_target", "watch_targets", "service_targets",
-        "probe_interval", "offline_threshold", "online_threshold",
+        "napcat_process", "probe_interval", "offline_threshold", "online_threshold",
         "alert_cooldown", "repeat_alert_interval", "undelivered_retry_interval",
         "heartbeat_timeout", "probe_timeout", "http_status_url", "http_token",
         "connectivity_check_enable", "connectivity_check_urls", "connectivity_timeout",
@@ -421,7 +437,7 @@
         "maintenance_windows",
         "escalate_after", "escalate_channels", "escalate_stages",
         "aggregate_alerts", "flap_window", "flap_hits",
-        "daily_summary_enable", "daily_summary_time",
+        "report_catchup_hours", "daily_summary_enable", "daily_summary_time",
         "weekly_summary_enable", "weekly_summary_weekday", "weekly_summary_time",
         "admins_only"
       ]
@@ -668,6 +684,13 @@
       esc([host.platform, host.python ? "Python " + host.python : ""].filter(Boolean).join(" · "))
     ));
     box.innerHTML = '<div class="sys-grid sys-grid-server">' + cards.join("") + "</div>";
+    const nap = s.napcat;
+    if (nap) {
+      const summary = nap.available
+        ? "× " + nap.count + " · CPU " + (nap.cpu_percent == null ? "—" : nap.cpu_percent + "%") + " · RSS " + fmtBytes(nap.rss_bytes)
+        : tr("未检测到可见进程，请检查进程名和容器隔离", "No matching process visible. Check the process name and container isolation.");
+      box.insertAdjacentHTML("beforeend", '<div class="napcat-row"><strong>NapCat</strong>' + esc(summary) + '</div>');
+    }
   }
 
   function trendClock(ts) {
@@ -863,12 +886,13 @@
   }
 
   function applyLocale(locale) {
-    const next = normalizeLocale(locale);
+    const next = normalizeLocale(preferredLocale || locale);
     const changed = !localeApplied || next !== currentLocale;
     currentLocale = next;
     langEn = next === "en-US";
     localeApplied = true;
     applyStaticLang();
+    $("language").textContent = tr("English","中文");
     const subTitle = $("pageSubTitle");
     if (subTitle) {
       subTitle.textContent = settingsState.view === "settings" ? T("· 插件设置") : T("· 状态看板");
@@ -1059,7 +1083,7 @@
   function renderHero(d) {
     const targets = Array.isArray(d.targets) ? d.targets : [];
     const channels = Array.isArray(d.channels) ? d.channels : [];
-    const breaker = d.breaker && typeof d.breaker === "object" ? Object.keys(d.breaker) : [];
+    const breaker = Object.values(d.breaker || {}).filter(x => x.open_until > d.now);
     const undelivered = Number(d.undelivered || 0);
     const updated = fmtClock(d.now || Date.now() / 1000);
     const parts = [];
@@ -1209,15 +1233,60 @@
     const rows = events.map((e) => {
       const rawState = String(e.state || "").toUpperCase();
       const methodLabel = T(METHOD_LABELS[String(e.method || "")] || (e.method || "—"));
-      return '<div class="ev-row">' +
+      const causes = {target_only:T("适配器异常"),host_network:T("本机断网"),unknown:T("原因未判定")};
+      const details = [e.duration > 0 ? tr("离线时长 ","Offline for ") + fmtDuration(e.duration) : "", causes[e.cause], e.reason].filter(Boolean).join(" · ");
+      return '<div class="ev-row" data-state="' + esc(rawState) + '">' +
         '<span class="ev-time">' + esc(fmtEventTime(e.ts)) + "</span>" +
         '<span class="ev-target">' + esc(e.target || "—") + "</span>" +
         '<span class="ev-state-cell"><span class="badge badge-sm st-' + stateLower(rawState) + '"><i class="dot"></i>' + esc(stateLabel(rawState)) + "</span></span>" +
         '<span class="ev-method">' + esc(methodLabel) + "</span>" +
-        '<span class="ev-reason" title="' + esc(e.reason || "") + '">' + esc(e.reason || "—") + "</span>" +
+        '<span class="ev-reason" title="' + esc(e.reason || "") + '">' + esc(details || "—") + "</span>" +
         "</div>";
     }).join("");
     $("events").innerHTML = head + rows;
+  }
+
+  function renderQueue(d) {
+    const queue = d.queue || [];
+    $("retryCount").textContent = queue.length;
+    const box = $("retryList");
+    if (!queue.length) {
+      box.innerHTML = '<p class="q-clear">' + T("没有待补发的告警") + '</p>';
+      return;
+    }
+    const reasons = {
+      legacy: tr("旧升级告警缺少渠道记录，暂停补发", "Legacy escalation has no route. Retry paused."),
+      failed: tr("渠道发送失败","Delivery failed"),
+      unavailable: tr("没有可用渠道","No eligible channel"),
+      breaker: tr("渠道熔断","Circuit open")
+    };
+    const events = {offline:"掉线",recover:"恢复",escalate:"升级",flap:"抖动",repeat:"持续离线",daily:"每日摘要",weekly:"周报",usage_daily:"用量日报",usage_weekly:"用量周报"};
+    box.innerHTML = queue.map((row) => {
+      const channels = (row.channels || []).map(channelLabel).join(" / ") || tr("按当前顺序","Configured order");
+      const blocked = row.reason === "legacy";
+      const paused = d.trend?.maintenance?.active;
+      const when = blocked || !row.next_try ? tr("自动补发暂停","Paused")
+        : paused ? tr("等待维护结束","After maintenance")
+        : row.next_try >= row.expires ? tr("将在下次重试前过期","Expires before next retry")
+        : row.next_try <= d.now ? tr("下轮巡检","Next check") : fmtEventTime(row.next_try);
+      const event = langEn ? row.event : (events[row.event] || row.event);
+      const failed = [...(row.failed || []), ...(row.skipped || [])].map(channelLabel).join(" / ");
+      const reason = (reasons[row.reason] || tr("待补发","Queued")) + (failed ? " · " + failed : "");
+      return '<div class="retry-row"><div><strong>' + esc(event + " · " + (row.target || "—")) + '</strong><small>' +
+        esc(fmtEventTime(row.ts) + " · " + channels) + '</small></div><div><small>' + esc(reason) +
+        '</small><small>' + tr("已尝试补发 ","Retries ") + Number(row.attempts || 0) + ' · <span class="retry-next">' +
+        esc(tr("下次 ","Next ") + when) + '</span></small></div><button type="button" class="btn btn-ghost btn-sm" data-act="resend" data-id="' +
+        esc(row.id) + '"' + (blocked ? " disabled" : "") + '>' + tr("立即补发","Retry now") + '</button></div>';
+    }).join("");
+  }
+
+  function deliveryHtml(row) {
+    if (!row?.sent) return "";
+    const metric = (value, name) => "<span><b>" + esc(value) + "</b>" + name + "</span>";
+    return '<div class="delivery">' +
+      metric((row.ok * 100 / row.sent).toFixed(1) + "%", tr("送达率","Delivered") + " · " + Number(row.sent)) +
+      metric(Math.round(row.total_ms / row.sent) + " ms",tr("平均耗时","Avg time")) +
+      metric(Number(row.streak),tr("连续失败","Failure streak")) + "</div>";
   }
 
   function renderChannels(d) {
@@ -1268,7 +1337,7 @@
         '<div class="ch-head"><span class="ch-name">' + esc(label) +
         '</span><span class="ch-badge ' + badgeCls + '">' + esc(badgeText) + "</span></div>" +
         '<div class="ch-meta">' + esc(metaText) + "</div>" +
-        issueHtml +
+        deliveryHtml(d.delivery_stats?.[key]) + issueHtml +
         '<div class="ch-actions">' + testBtn + "</div></div>";
     }).join("");
   }
@@ -1283,6 +1352,7 @@
     renderHero(d);
     renderStats(d);
     renderChannels(d);
+    renderQueue(d);
     renderTargets(d);
     renderEvents(d);
   }
@@ -1950,6 +2020,7 @@
     const payload = { action: act, locale: currentLocale };
     if (btn && btn.dataset.target) payload.target = btn.dataset.target;
     if (btn && btn.dataset.minutes) payload.minutes = Number(btn.dataset.minutes);
+    if (btn && btn.dataset.id) payload.id = btn.dataset.id;
     if (btn && btn.dataset.channel) payload.channel = btn.dataset.channel;
     state.busy = true;
     if (btn) {
@@ -1959,7 +2030,9 @@
     try {
       const res = await bridge.apiPost("dashboard", payload);
       if (res && res.ok) {
-        if (payload.action === "test_channel" && res.delivered === false) {
+        if (payload.action === "resend") {
+          showToast(res.delivered ? tr("已补发","Delivered") : res.expired ? tr("已过期","Expired") : tr("未送达，请检查渠道","Not delivered. Check channels."),res.delivered ? "ok":"error");
+        } else if (payload.action === "test_channel" && res.delivered === false) {
           showToast(T("渠道「") + channelLabel(payload.channel) + T("」测试失败，请检查配置与网络"), "error");
         } else {
           showToast(actionSuccessText(payload, res), "ok");

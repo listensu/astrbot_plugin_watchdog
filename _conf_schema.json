@@ -11,7 +11,9 @@
     "default": "",
     "placeholder": "smtp.qq.com",
     "hint": "QQ 邮箱填 smtp.qq.com；163 填 smtp.163.com。",
-    "condition": { "email_enable": true }
+    "condition": {
+      "email_enable": true
+    }
   },
   "email_smtp_port": {
     "description": "　└ SMTP 端口",
@@ -20,14 +22,18 @@
     "min": 1,
     "max": 65535,
     "hint": "SSL 用 465；STARTTLS 用 587。",
-    "condition": { "email_enable": true }
+    "condition": {
+      "email_enable": true
+    }
   },
   "email_use_ssl": {
     "description": "　└ 使用 SSL（465）",
     "type": "bool",
     "default": true,
     "hint": "开=SSL(465)；关=STARTTLS(587)。两者只选一种，端口要对应。",
-    "condition": { "email_enable": true }
+    "condition": {
+      "email_enable": true
+    }
   },
   "email_username": {
     "description": "　└ 邮箱账号",
@@ -35,7 +41,9 @@
     "default": "",
     "placeholder": "you@example.com",
     "hint": "登录邮箱完整地址。",
-    "condition": { "email_enable": true }
+    "condition": {
+      "email_enable": true
+    }
   },
   "email_password": {
     "description": "　└ 授权码 / 密码",
@@ -43,7 +51,9 @@
     "default": "",
     "secret": true,
     "hint": "QQ/163 邮箱需在网页端生成“授权码”，不是登录密码。输入后自动掩码保存。",
-    "condition": { "email_enable": true }
+    "condition": {
+      "email_enable": true
+    }
   },
   "email_sender": {
     "description": "　└ 发件人地址（可留空）",
@@ -51,7 +61,9 @@
     "default": "",
     "placeholder": "留空则同邮箱账号",
     "hint": "一般留空即可，默认用上面的邮箱账号作发件人。",
-    "condition": { "email_enable": true }
+    "condition": {
+      "email_enable": true
+    }
   },
   "email_recipients": {
     "description": "　└ 收件人",
@@ -59,7 +71,9 @@
     "default": "",
     "placeholder": "a@example.com, b@example.com",
     "hint": "多个收件人用英文逗号分隔。建议先发给自己的邮箱测试，并留意垃圾箱。",
-    "condition": { "email_enable": true }
+    "condition": {
+      "email_enable": true
+    }
   },
   "webhook_enable": {
     "description": "② Webhook 渠道：启用开关",
@@ -73,7 +87,9 @@
     "default": "",
     "placeholder": "https://...",
     "hint": "填写机器人 Webhook 完整 URL。",
-    "condition": { "webhook_enable": true }
+    "condition": {
+      "webhook_enable": true
+    }
   },
   "webhook_secret": {
     "description": "　└ 签名密钥（可留空）",
@@ -81,16 +97,46 @@
     "default": "",
     "secret": true,
     "hint": "部分平台(钉钉/飞书)需要加签密钥；不需要则留空。",
-    "condition": { "webhook_enable": true }
+    "condition": {
+      "webhook_enable": true
+    }
   },
   "webhook_type": {
     "description": "　└ Webhook 类型",
     "type": "string",
     "default": "generic",
-    "options": ["generic", "wecom", "dingtalk", "feishu", "bark", "pushplus", "serverchan", "discord", "slack", "telegram", "gotify", "ntfy"],
-    "labels": ["通用 JSON", "企业微信机器人", "钉钉机器人", "飞书机器人", "Bark", "PushPlus", "Server酱", "Discord", "Slack", "Telegram", "Gotify", "ntfy"],
+    "options": [
+      "generic",
+      "wecom",
+      "dingtalk",
+      "feishu",
+      "bark",
+      "pushplus",
+      "serverchan",
+      "discord",
+      "slack",
+      "telegram",
+      "gotify",
+      "ntfy"
+    ],
+    "labels": [
+      "通用 JSON",
+      "企业微信机器人",
+      "钉钉机器人",
+      "飞书机器人",
+      "Bark",
+      "PushPlus",
+      "Server酱",
+      "Discord",
+      "Slack",
+      "Telegram",
+      "Gotify",
+      "ntfy"
+    ],
     "hint": "generic=发送 title/text JSON 并可带 Bearer 头；wecom/dingtalk/feishu 按群机器人格式发送（填签名密钥自动加签）；bark/pushplus/serverchan 为个人推送预设；discord/slack 直接发 content/text；telegram 的 secret 填 chat_id（URL 为 bot<token>/sendMessage）；gotify 的 secret 作 X-Gotify-Key；ntfy 直接 POST 纯文本到 topic URL。",
-    "condition": { "webhook_enable": true }
+    "condition": {
+      "webhook_enable": true
+    }
   },
   "webhook_template": {
     "description": "　└ 自定义 JSON 模板（可留空）",
@@ -98,14 +144,18 @@
     "default": "",
     "placeholder": "{\"msgtype\":\"text\",\"text\":{\"content\":\"$content\"}}",
     "hint": "留空使用上面的预设格式；填写后覆盖请求体。占位符写在 JSON 双引号内：$title=告警标题、$text=告警正文（多行）、$content=标题+正文合并文本、$timestamp=Unix 秒时间戳（整数，不加引号），例如 {\"title\":\"$title\",\"body\":\"$text\",\"ts\":$timestamp}。模板非法时自动回退预设。",
-    "condition": { "webhook_enable": true }
+    "condition": {
+      "webhook_enable": true
+    }
   },
   "webhook_sign_enable": {
     "description": "　└ 自定义 JSON 请求附加 HMAC 签名",
     "type": "bool",
     "default": false,
     "hint": "开启且签名密钥非空时，JSON 请求额外带 X-Watchdog-Timestamp 与 X-Watchdog-Signature: sha256=<hex>；签名串为「时间戳.紧凑JSON正文」的 HMAC-SHA256，密钥为 webhook_secret。",
-    "condition": { "webhook_enable": true }
+    "condition": {
+      "webhook_enable": true
+    }
   },
   "platform_enable": {
     "description": "③ 平台会话渠道：启用开关",
@@ -117,16 +167,23 @@
     "description": "　└ 目标平台",
     "type": "string",
     "default": "webchat",
-    "options": ["webchat", "qq_official"],
+    "options": [
+      "webchat",
+      "qq_official"
+    ],
     "hint": "选 webchat(WebUI 聊天)或 qq_official(官方 QQ 机器人；私聊可直接推送，群聊需先收到过群消息且受官方主动消息配额限制)。",
-    "condition": { "platform_enable": true }
+    "condition": {
+      "platform_enable": true
+    }
   },
   "platform_umo": {
     "description": "　└ 会话标识 UMO（可留空）",
     "type": "string",
     "default": "",
     "hint": "留空则使用 /wd_bind 在当前会话绑定的目标。",
-    "condition": { "platform_enable": true }
+    "condition": {
+      "platform_enable": true
+    }
   },
   "wecom_enable": {
     "description": "④ 企业微信渠道：启用开关",
@@ -140,7 +197,9 @@
     "default": "",
     "placeholder": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...",
     "hint": "群机器人 Webhook 完整地址（含 key 参数）。",
-    "condition": { "wecom_enable": true }
+    "condition": {
+      "wecom_enable": true
+    }
   },
   "dingtalk_enable": {
     "description": "⑤ 钉钉渠道：启用开关",
@@ -154,7 +213,9 @@
     "default": "",
     "placeholder": "https://oapi.dingtalk.com/robot/send?access_token=...",
     "hint": "群机器人 Webhook 完整地址（含 access_token 参数）。",
-    "condition": { "dingtalk_enable": true }
+    "condition": {
+      "dingtalk_enable": true
+    }
   },
   "dingtalk_secret": {
     "description": "　└ 加签密钥（可留空）",
@@ -162,7 +223,9 @@
     "default": "",
     "secret": true,
     "hint": "安全设置选择「加签」时的 SEC 开头密钥；填写后自动追加 timestamp 与 sign。",
-    "condition": { "dingtalk_enable": true }
+    "condition": {
+      "dingtalk_enable": true
+    }
   },
   "bark_enable": {
     "description": "⑥ Bark 渠道：启用开关",
@@ -176,7 +239,9 @@
     "default": "https://api.day.app",
     "placeholder": "https://api.day.app",
     "hint": "Bark 服务地址，可替换为自建 Bark 服务或代理；留默认即可。",
-    "condition": { "bark_enable": true }
+    "condition": {
+      "bark_enable": true
+    }
   },
   "bark_key": {
     "description": "　└ 设备 Key",
@@ -185,7 +250,9 @@
     "secret": true,
     "placeholder": "打开 Bark App 首页复制",
     "hint": "Bark App 首页显示的推送 Key；推送时放在请求体中，不写入日志。",
-    "condition": { "bark_enable": true }
+    "condition": {
+      "bark_enable": true
+    }
   },
   "serverchan_enable": {
     "description": "⑦ Server酱渠道：启用开关",
@@ -200,7 +267,9 @@
     "secret": true,
     "placeholder": "SCT... 或 sctp...",
     "hint": "在 Server酱后台复制的 SendKey；以 sctp 开头的 Server酱³ Key 会自动识别 uid 并使用对应接口。",
-    "condition": { "serverchan_enable": true }
+    "condition": {
+      "serverchan_enable": true
+    }
   },
   "telegram_enable": {
     "description": "⑧ Telegram 渠道：启用开关",
@@ -215,7 +284,9 @@
     "secret": true,
     "placeholder": "123456789:AA...",
     "hint": "从 @BotFather 获取的机器人 Token，仅保存在配置与会话请求中，不写入日志。",
-    "condition": { "telegram_enable": true }
+    "condition": {
+      "telegram_enable": true
+    }
   },
   "telegram_chat_id": {
     "description": "　└ Chat ID",
@@ -223,7 +294,9 @@
     "default": "",
     "placeholder": "123456789 或 @channel",
     "hint": "接收消息的 Chat ID（个人、群组或频道）；可向 @userinfobot 发送消息查询。",
-    "condition": { "telegram_enable": true }
+    "condition": {
+      "telegram_enable": true
+    }
   },
   "telegram_api_base": {
     "description": "　└ Bot API 地址（可留空）",
@@ -231,21 +304,39 @@
     "default": "https://api.telegram.org",
     "placeholder": "https://api.telegram.org",
     "hint": "国内服务器可填反向代理地址（如 https://tg.example.com）；留默认即可。",
-    "condition": { "telegram_enable": true }
+    "condition": {
+      "telegram_enable": true
+    }
   },
   "channel_order": {
     "description": "渠道优先级（按顺序降级）",
     "type": "list",
     "render_type": "checkbox",
-    "default": ["platform", "email", "webhook"],
-    "options": ["email", "webhook", "platform", "wecom", "dingtalk", "bark", "serverchan", "telegram"],
+    "default": [
+      "platform",
+      "email",
+      "webhook"
+    ],
+    "options": [
+      "email",
+      "webhook",
+      "platform",
+      "wecom",
+      "dingtalk",
+      "bark",
+      "serverchan",
+      "telegram"
+    ],
     "hint": "按序降级时，从上到下尝试，第一个成功的渠道即停止。推荐 platform（平台会话/官方机器人）优先、email（邮件）兜底；更多推送渠道（wecom/dingtalk/bark/serverchan/telegram）可按需加入。"
   },
   "dispatch_mode": {
     "description": "分发策略",
     "type": "string",
     "default": "sequential",
-    "options": ["sequential", "parallel"],
+    "options": [
+      "sequential",
+      "parallel"
+    ],
     "hint": "sequential=按序降级(推荐，省资源)；parallel=同时发到所有已启用渠道。"
   },
   "channel_retries": {
@@ -284,8 +375,20 @@
     "description": "升级通知渠道",
     "type": "list",
     "render_type": "checkbox",
-    "default": ["platform", "email"],
-    "options": ["email", "webhook", "platform", "wecom", "dingtalk", "bark", "serverchan", "telegram"],
+    "default": [
+      "platform",
+      "email"
+    ],
+    "options": [
+      "email",
+      "webhook",
+      "platform",
+      "wecom",
+      "dingtalk",
+      "bark",
+      "serverchan",
+      "telegram"
+    ],
     "hint": "发升级通知时使用的渠道；留空=全部已启用渠道。",
     "collapsed": true
   },
@@ -345,8 +448,24 @@
     "description": "周报发送星期",
     "type": "string",
     "default": "mon",
-    "options": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-    "labels": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+    "options": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+    ],
+    "labels": [
+      "周一",
+      "周二",
+      "周三",
+      "周四",
+      "周五",
+      "周六",
+      "周日"
+    ],
     "hint": "本地时间；配合上面的周报开关与发送时间。",
     "collapsed": true
   },
@@ -391,8 +510,24 @@
     "description": "用量周报发送星期",
     "type": "string",
     "default": "mon",
-    "options": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-    "labels": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+    "options": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+    ],
+    "labels": [
+      "周一",
+      "周二",
+      "周三",
+      "周四",
+      "周五",
+      "周六",
+      "周日"
+    ],
     "hint": "本地时间；配合上面的周报开关与发送时间。",
     "collapsed": true
   },
@@ -608,8 +743,24 @@
     "description": "静默时段生效的星期",
     "type": "list",
     "default": [],
-    "options": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-    "labels": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+    "options": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+    ],
+    "labels": [
+      "周一",
+      "周二",
+      "周三",
+      "周四",
+      "周五",
+      "周六",
+      "周日"
+    ],
     "hint": "只在这些星期启用上面的静默时段；留空=每天。",
     "collapsed": true
   },
@@ -676,5 +827,19 @@
     "default": true,
     "hint": "建议开启，避免普通成员误操作。",
     "collapsed": true
+  },
+  "report_catchup_hours": {
+    "description": "报表跨日补发窗口（小时）",
+    "hint": "0 关闭。补发窗口内最近一次错过的摘要、周报和用量推送，按原计划日期统计。",
+    "type": "int",
+    "default": 24,
+    "min": 0,
+    "max": 24
+  },
+  "napcat_process": {
+    "description": "NapCat 进程名称",
+    "hint": "留空关闭。填 NapCat 可匹配 NapCat 和带 NapCat 启动标识的 Node 进程。只能查看当前系统或容器内可见的进程。",
+    "type": "string",
+    "default": ""
   }
 }

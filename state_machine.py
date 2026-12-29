@@ -48,6 +48,8 @@ class StateSnapshot:
     muted_until: float = 0.0
     # 本次离线开始时间戳（进入 OFFLINE 时记录，确认恢复后清零），用于统计与持续离线提醒
     offline_since: float = 0.0
+    last_outage_seconds: float = 0.0
+    maintenance_pending: bool = False
     # 本次离线是否已被人工确认（/wd_ack 或告警按钮）；确认后停止持续提醒与升级，恢复后清除
     acked: bool = False
     # 本次离线是否已发过升级通知；恢复后清除
@@ -76,6 +78,8 @@ class StateSnapshot:
             "suppressed_count": self.suppressed_count,
             "muted_until": self.muted_until,
             "offline_since": self.offline_since,
+            "last_outage_seconds": self.last_outage_seconds,
+            "maintenance_pending": self.maintenance_pending,
             "acked": self.acked,
             "escalated": self.escalated,
             "escalate_level": self.escalate_level,
@@ -223,7 +227,13 @@ class WatchStateMachine:
             snap.fail_streak += 1
             # 直接基于连续失败计数判定，阈值语义清晰：
             # threshold=1 时首次失败即下线；threshold=3 时第 3 次失败下线（AC1）。
-            if snap.fail_streak >= self.offline_threshold:
+            if previous == WatchState.RECOVERING:
+                # 尚未满足连续恢复阈值，沿用原离线事件。
+                snap.state = WatchState.OFFLINE.value
+            elif (
+                previous == WatchState.OFFLINE
+                or snap.fail_streak >= self.offline_threshold
+            ):
                 snap.state = WatchState.OFFLINE.value
                 event = "offline"
                 should_alert = True
@@ -234,7 +244,7 @@ class WatchStateMachine:
         # 冷却判定：距离上次实际告警不足 alert_cooldown 时抑制。
         if should_alert and snap.state == WatchState.OFFLINE.value:
             elapsed = now - float(snap.last_alert_ts or 0.0)
-            if elapsed < self.alert_cooldown:
+            if snap.last_alert_ts and elapsed < self.alert_cooldown:
                 should_alert = False
                 suppressed = True
                 snap.suppressed_count += 1

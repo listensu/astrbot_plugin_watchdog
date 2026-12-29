@@ -12,7 +12,7 @@ from .state_machine import Transition
 from .state_machine import WatchState
 from .state_machine import WatchStateMachine
 from .store import prune_stats
-from .utils import _UNDELIVERED_TTL
+from .utils import _UNDELIVERED_TTL, CHANNEL_CATALOG, normalize_channel_name
 from .utils import _day_key
 from .utils import _empty_day
 from .utils import _fmt_ts
@@ -22,7 +22,7 @@ from .utils import _now_text
 from .utils import _parse_hhmm
 from .utils import _parse_weekdays
 from .utils import _safe_int
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 
@@ -35,6 +35,12 @@ class WatchMixin:
     _breaker: Any
     _build_notifiers: Any
     _cfg: Any
+    _cycle_lock: Any
+    _resend_lock: Any
+    _usage_enabled: Any
+    _render_usage_push: Any
+    _routed_notifiers: Any
+    _track_delivery: Any
     _emit_aggregate_alert: Any
     _emit_alert: Any
     _extra_probes: Any
@@ -62,13 +68,16 @@ class WatchMixin:
             interval = max(5, int(self._cfg("probe_interval", 10)))
             try:
                 self._record_system_history()
+                await self._sample_napcat()
                 schedule_balance = getattr(self, "_schedule_balance_refresh", None)
                 if callable(schedule_balance):
                     schedule_balance()
                 if self._cfg("enabled", True):
                     await self._run_probe_cycle()
                 else:
-                    self._spawn_scheduled_reports()
+                    async with self._cycle_lock:
+                        await self._flush_undelivered()
+                        self._spawn_scheduled_reports()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
@@ -83,26 +92,36 @@ class WatchMixin:
 
     async def _run_probe_cycle(self) -> None:
         """对所有监控目标各执行一次探活 → 状态推进 → 告警。"""
+        async with self._cycle_lock:
+            await self._run_locked_cycle()
+
+    async def _run_locked_cycle(self) -> None:
         actions: list[tuple[str, str, WatchStateMachine]] = []
-        actions.extend(
-            await self._run_target_cycle(self._primary_target, self.sm, self.probe)
+        limit = asyncio.Semaphore(4)
+
+        async def check(target, sm, probe):
+            async with limit:
+                try:
+                    return await self._run_target_cycle(target, sm, probe)
+                except Exception as exc:
+                    self.logger.error("目标 %s 探活异常 %s", target, type(exc).__name__)
+                    return []
+
+        jobs = [check(self._primary_target, self.sm, self.probe)]
+        jobs.extend(
+            check(t, sm, self._extra_probes[t])
+            for t, sm in self._extra_sms.items()
+            if t in self._extra_probes
         )
-        for target, sm in self._extra_sms.items():
-            probe = self._extra_probes.get(target)
-            if probe is None:
-                continue
-            try:
-                actions.extend(await self._run_target_cycle(target, sm, probe))
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - 单目标异常不影响其他目标
-                self.logger.error(
-                    "目标 %s 探活周期异常: %s: %s", target, type(exc).__name__, exc
-                )
+        for result in await asyncio.gather(*jobs):
+            actions.extend(result)
         await self._dispatch_cycle_actions(actions)
         # 恢复时优先补发此前未送达的告警；其余周期按退避节奏重试。
         recovered = any(ev == "recover" for ev, _, _ in actions)
-        await self._flush_undelivered(force=recovered)
+        if recovered:
+            await self._flush_undelivered(recovered=True)
+        else:
+            await self._flush_undelivered()
         try:
             await self._check_group_events()
         except asyncio.CancelledError:
@@ -136,6 +155,7 @@ class WatchMixin:
             urgent=urgent_ok,
         )
         now = time.time()
+        previous_cause = sm.snapshot.offline_cause
         event_duration = self._record_transition_stats(transition, sm, target)
 
         if transition.event == "recover":
@@ -155,11 +175,19 @@ class WatchMixin:
                 "fail=%d" % sm.snapshot.fail_streak,
                 result.method,
             )
-        if transition.suppressed:
-            self.logger.info("告警被抑制（冷却/静默）")
+        if transition.suppressed and transition.changed:
+            self.logger.debug("告警被抑制（冷却/静默）")
 
         # ---- 抖动抑制（flapping）：窗口内反复掉线合并为一次抖动告警 ----
         snap = sm.snapshot
+        new_outage = transition.event == "offline" and transition.changed
+        if new_outage:
+            snap.maintenance_pending = maintenance
+        ended_in_maintenance = (
+            snap.maintenance_pending and transition.event == "recover"
+        )
+        if transition.event == "recover":
+            snap.maintenance_pending = False
         flap_window = _safe_int(self._cfg("flap_window", 0), 0)
         flap_hits = max(2, _safe_int(self._cfg("flap_hits", 3), 3))
         flap_enabled = flap_window > 0
@@ -172,7 +200,7 @@ class WatchMixin:
             snap.flap_window_start = 0.0
             snap.flap_recover_ts = 0.0
         if flap_enabled:
-            if transition.event == "offline":
+            if new_outage and not maintenance:
                 ws = float(snap.flap_window_start or 0.0)
                 if ws <= 0 or (now - ws) > flap_window:
                     snap.flap_window_start = now
@@ -201,18 +229,30 @@ class WatchMixin:
         # 持续离线（探活前已是 OFFLINE）：是否重发交给 repeat_alert_interval / 升级策略，
         # 回滚状态机冷却到期时记账的 last_alert_ts/alert_count，避免“没发送却算最近告警”。
         continued_offline = (
-            transition.previous == WatchState.OFFLINE and sm.state == WatchState.OFFLINE
+            transition.previous in (WatchState.OFFLINE, WatchState.RECOVERING)
+            and sm.state == WatchState.OFFLINE
         )
         alert_event = transition.event if transition.should_alert else None
-        if alert_event and continued_offline:
+        if alert_event and (continued_offline or ended_in_maintenance):
             alert_event = None
             sm.snapshot.last_alert_ts = prev_last_alert
             sm.snapshot.alert_count = prev_alert_count
+        if (
+            snap.maintenance_pending
+            and not maintenance
+            and sm.state == WatchState.OFFLINE
+            and (not muted or urgent_ok)
+        ):
+            snap.maintenance_pending = False
+            if not snap.acked:
+                alert_event = "offline"
+                snap.last_alert_ts = now
+                snap.alert_count += 1
         if flap_notice:
             alert_event = "flap" if (not muted or urgent_ok) else None
             if alert_event:
                 sm.snapshot.last_alert_ts = now
-                sm.snapshot.alert_count += 1
+                sm.snapshot.alert_count = prev_alert_count + 1
         elif suppressed_by_flap and alert_event in ("offline", "recover"):
             # 抖动期间抑制重复的掉线/恢复通知，并回滚状态机记账。
             alert_event = None
@@ -236,13 +276,14 @@ class WatchMixin:
                     "state": transition.state.value,
                     "changed": True,
                     "duration": event_duration,
+                    "cause": sm.snapshot.offline_cause or previous_cause,
                 }
             )
 
         actions: list[tuple[str, str, WatchStateMachine]] = []
         if alert_event:
             actions.append((alert_event, target, sm))
-        elif calm_recover:
+        elif calm_recover and not muted:
             actions.append(("recover", target, sm))
         elif continued_offline:
             if self._repeat_alert_due(now, muted, sm):
@@ -349,6 +390,7 @@ class WatchMixin:
                     day["recover_sum_seconds"] = (
                         float(day.get("recover_sum_seconds", 0.0)) + duration
                     )
+            sm.snapshot.last_outage_seconds = duration
             sm.snapshot.offline_since = 0.0
             bucket["last_recover_ts"] = now
         # 先把本地 days 写回桶（days 可能是新建的空字典），再统一裁剪：
@@ -426,7 +468,11 @@ class WatchMixin:
             lines = [x.strip() for x in raw.replace("；", "\n").splitlines()]
             lines = [x for x in lines if x]
             if len(lines) <= 1:
-                lines = [x.strip() for x in re.split(r"[,，;；]", raw) if x.strip()]
+                lines = [
+                    x.strip()
+                    for x in re.split(r"[;；]|[,，](?=\s*\d+\s*:)", raw)
+                    if x.strip()
+                ]
             items = lines
         elif isinstance(raw, (list, tuple)):
             items = list(raw)
@@ -449,7 +495,20 @@ class WatchMixin:
                 errors.append(f"{text}（延迟秒数需大于 0）")
                 continue
             chans = [c.strip() for c in re.split(r"[,，/|]", chans_s) if c.strip()]
-            stages.append((delay, chans))
+            supported = {k for k, _ in CHANNEL_CATALOG} | {
+                "qq_official",
+                "webchat",
+                "platform:qq_official",
+                "platform:webchat",
+            }
+            valid = []
+            for c in chans:
+                if normalize_channel_name(c) in supported:
+                    valid.append(c)
+                else:
+                    errors.append(f"{c}（应为 延迟秒数:渠道1,渠道2，渠道名称无效）")
+            if valid or not chans:
+                stages.append((delay, valid))
         stages.sort(key=lambda x: x[0])
         if not items:
             after = _safe_int(self._cfg("escalate_after", 0), 0)
@@ -512,6 +571,25 @@ class WatchMixin:
     def _maintenance_active(self, now: Any = None) -> bool:
         """当前是否处于计划维护窗口（期间暂停所有告警）。"""
         return self._maintenance_now(now)[0]
+
+    async def _sample_napcat(self) -> None:
+        from .sysinfo import NapCatSampler
+
+        name = str(self._cfg("napcat_process", "") or "").strip()
+        if not name:
+            self._napcat_data = None
+            return
+        if getattr(self, "_napcat_name", None) != name:
+            self._napcat_name = name
+            self._napcat_sampler = NapCatSampler()
+            self._napcat_lock = asyncio.Lock()
+        async with self._napcat_lock:
+            try:
+                self._napcat_data = await asyncio.wait_for(
+                    asyncio.to_thread(self._napcat_sampler.sample, name), timeout=2
+                )
+            except Exception:
+                self._napcat_data = {"available": False}
 
     def _record_system_history(self) -> None:
         """探活周期追加一个服务器指标趋势点（失败不影响主循环）。"""
@@ -599,31 +677,96 @@ class WatchMixin:
             except Exception as exc:  # noqa: BLE001
                 self.logger.warning("%s异常: %s: %s", label, type(exc).__name__, exc)
 
-    async def _maybe_weekly_summary(self, now: datetime | None = None) -> bool:
-        """到点后每周发送一次近 7/30 天周报；已发过返回 False。"""
-        if not bool(self._cfg("weekly_summary_enable", False)):
-            return False
-        weekdays = _parse_weekdays(self._cfg("weekly_summary_weekday", "mon"))
-        if not weekdays:
-            weekdays = {0}
-        parsed = _parse_hhmm(self._cfg("weekly_summary_time", "09:00"))
-        if parsed is None:
-            return False
-        now = now or datetime.now()
-        if now.weekday() not in weekdays:
-            return False
-        if (now.hour, now.minute) < parsed:
-            return False
-        today = now.strftime("%Y-%m-%d")
+    @staticmethod
+    def _report_key(event: str) -> str:
+        return event + "_summary" if event in ("daily", "weekly") else event
+
+    def _mark_report(self, event: str, date: str, status: str) -> None:
+        key = self._report_key(event)
         meta = self.store.get_meta()
-        if meta.get("weekly_summary_date") == today:
-            return False
-        title, body = await self._render_weekly_summary(now)
-        await self._send_rendered("weekly", title, body, "weekly")
-        meta["weekly_summary_date"] = today
+        if status == "delivered":
+            meta[key + "_date"] = max(date, meta.get(key + "_date", ""))
+        meta[key + "_processed"] = max(date, meta.get(key + "_processed", ""))
+        meta.pop(key + "_retry", None)
         self.store.set_meta(meta)
-        self.logger.info("已发送周报（%s）", today)
-        return True
+        self.store.flush()
+
+    async def _due_report(self, event: str, now: datetime | None = None) -> bool:
+        """每类独立去重。仅为上次巡检时已启用的任务跨日补发一次。"""
+        key = self._report_key(event)
+        now = now or datetime.now()
+        meta = self.store.get_meta()
+        start_key = key + "_enabled_since"
+        enabled = bool(self._cfg(key + "_enable", False))
+        if event.startswith("usage_"):
+            enabled = enabled and self._usage_enabled()
+        if not enabled:
+            if start_key in meta:
+                meta.pop(start_key)
+                self.store.set_meta(meta)
+            return False
+        if start_key not in meta:
+            meta[start_key] = now.timestamp()
+            self.store.set_meta(meta)
+        parsed = _parse_hhmm(
+            self._cfg(key + "_time", "08:00" if event == "daily" else "09:00")
+        )
+        if not parsed or self._maintenance_active(now):
+            return False
+        weekdays = (
+            (_parse_weekdays(self._cfg(key + "_weekday", "mon")) or {0})
+            if event.endswith("weekly")
+            else set(range(7))
+        )
+        scheduled = now.replace(
+            hour=parsed[0], minute=parsed[1], second=0, microsecond=0
+        )
+        hours = max(0, min(24, _safe_int(self._cfg("report_catchup_hours", 24), 24)))
+        if scheduled > now or scheduled.weekday() not in weekdays:
+            scheduled -= timedelta(days=1)
+            if (
+                scheduled.weekday() not in weekdays
+                or not hours
+                or now - scheduled >= timedelta(hours=hours)
+                or scheduled.timestamp() < float(meta[start_key])
+            ):
+                return False
+        date = scheduled.date().isoformat()
+        if date <= max(meta.get(key + "_date", ""), meta.get(key + "_processed", "")):
+            return False
+        if now.timestamp() < float(meta.get(key + "_retry", 0)):
+            return False
+        if any(
+            i.get("event") == event and i.get("report_date") == date
+            for i in self.store.indexed_pending()
+        ):
+            self._mark_report(event, date, "queued")
+            return False
+        if event.startswith("usage_"):
+            title, body = await self._render_usage_push(
+                event[6:], scheduled, historical=scheduled.date() != now.date()
+            )
+        else:
+            render = (
+                self._render_daily_summary
+                if event == "daily"
+                else self._render_weekly_summary
+            )
+            title, body = await render(scheduled)
+        status = await self._send_rendered(event, title, body, event, report_date=date)
+        if status in ("unavailable", "failed"):
+            meta = self.store.get_meta()
+            meta[key + "_retry"] = now.timestamp() + 300
+            self.store.set_meta(meta)
+            return False
+        self._mark_report(event, date, status or "delivered")
+        self.logger.info(
+            "报表 %s (%s) %s", event, date, "已排队" if status == "queued" else "已送达"
+        )
+        return status != "queued"
+
+    async def _maybe_weekly_summary(self, now: datetime | None = None) -> bool:
+        return await self._due_report("weekly", now)
 
     def _undelivered_retry_base(self) -> int:
         """自动补发的基础间隔（秒）；0 表示不自动补发。"""
@@ -632,85 +775,129 @@ class WatchMixin:
         except (TypeError, ValueError):
             return 300
 
-    async def _flush_undelivered(self, *, force: bool = False) -> dict[str, int]:
-        """尝试补发未送达告警队列。
-
-        自动模式（force=False）受 ``undelivered_retry_interval`` 控制：间隔为 0
-        不自动补发；每失败一次按 2 倍指数退避；超过 24 小时丢弃。
-        force=True（恢复后 / 手动 /wd_resend）立即尝试，不受退避限制。
-        """
-        counts = {"delivered": 0, "failed": 0, "expired": 0, "pending": 0}
-        items = self.store.pending_undelivered()
-        if not items:
-            return counts
+    def _retry_at(self, item: dict[str, Any]) -> float:
         base = self._undelivered_retry_base()
-        if not force and base <= 0:
-            counts["pending"] = len(items)
-            return counts
-        notifiers = self._build_notifiers()
-        now = time.time()
-        mode = str(self._cfg("dispatch_mode", "sequential"))
-        retries = int(self._cfg("channel_retries", 2))
-        keep: list[dict[str, Any]] = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            ts = float(item.get("ts", 0.0) or 0.0)
-            attempts = int(item.get("attempts", 0) or 0)
-            last_try = float(item.get("last_try_ts", 0.0) or 0.0)
-            if ts > 0 and now - ts > _UNDELIVERED_TTL:
-                counts["expired"] += 1
-                self.logger.warning(
-                    "未送达告警已超过 24 小时，放弃补发（event=%s）",
-                    item.get("event", "?"),
+        if not base:
+            return 0.0
+        anchor = float(item.get("last_try_ts") or item.get("ts") or 0)
+        return (
+            anchor + base * (2 ** min(20, max(0, int(item.get("attempts", 0)))))
+            if anchor
+            else 0.0
+        )
+
+    def _queue_view(self) -> list[dict[str, Any]]:
+        rows = []
+        for item in self.store.indexed_pending():
+            row = {
+                k: item.get(k)
+                for k in (
+                    "id",
+                    "event",
+                    "target",
+                    "ts",
+                    "attempts",
+                    "channels",
+                    "reason",
+                    "failed",
+                    "skipped",
+                    "report_date",
                 )
-                continue
-            if not force and base > 0:
-                anchor = last_try if last_try > 0 else ts
-                if anchor > 0 and (now - anchor) < base * (2**attempts):
-                    keep.append(item)
+            }
+            row["next_try"] = self._retry_at(item)
+            row["expires"] = float(item.get("ts") or 0) + _UNDELIVERED_TTL
+            rows.append(row)
+        return rows
+
+    async def _flush_undelivered(
+        self, *, force: bool = False, recovered: bool = False, item_id: str = ""
+    ) -> dict[str, int]:
+        """自动补发遵守维护和开关，只有手动补发可绕过两者。"""
+        async with self._resend_lock:
+            counts = {"delivered": 0, "failed": 0, "expired": 0, "pending": 0}
+            routes = None
+            for item in self.store.indexed_pending():
+                uid = item["id"]
+                if item_id and uid != item_id:
                     continue
-            if not notifiers:
-                keep.append(item)
-                continue
-            result = None
-            try:
-                result = await dispatch(
-                    notifiers,
-                    str(item.get("title", "")),
-                    str(item.get("text", "")),
-                    mode=mode,
-                    retries=retries,
-                    breaker=self._breaker,
-                )
-            except Exception as exc:  # noqa: BLE001
-                self.logger.warning(
-                    "补发未送达告警异常: %s: %s", type(exc).__name__, exc
-                )
-            if result is not None and result.ok:
-                counts["delivered"] += 1
-                self.logger.info(
-                    "已补发未送达告警（event=%s，渠道 %s）",
-                    item.get("event", "?"),
-                    ", ".join(result.delivered),
-                )
-                self.store.append_event(
-                    {
-                        "kind": "resend",
-                        "event": item.get("event", ""),
-                        "delivered": result.delivered,
-                        "ok": True,
-                    }
-                )
-            else:
-                counts["failed"] += 1
-                updated = dict(item)
-                updated["attempts"] = attempts + 1
-                updated["last_try_ts"] = now
-                keep.append(updated)
-        self.store.set_undelivered(keep)
-        counts["pending"] = len(keep)
-        return counts
+                now = time.time()
+                ts = float(item.get("ts") or 0)
+                if ts and now - ts > _UNDELIVERED_TTL:
+                    counts["expired"] += 1
+                    self.store.finish_attempt(uid, None)
+                    continue
+                if not force:
+                    if not self._undelivered_retry_base() or self._maintenance_active():
+                        continue
+                    if not recovered and now < self._retry_at(item):
+                        continue
+                allowed = item.get("channels")
+                if allowed is None and item.get("event") == "escalate":
+                    # 旧版没有记录升级级别，无法可靠还原限定渠道。
+                    if item.get("reason") != "legacy":
+                        self.store.finish_attempt(uid, dict(item, reason="legacy"))
+                    continue
+                if routes is None:
+                    routes = self._build_notifiers()
+                notifiers = self._routed_notifiers(allowed, routes)
+                if not notifiers:
+                    if item.get("reason") != "unavailable":
+                        self.store.finish_attempt(uid, dict(item, reason="unavailable"))
+                    continue
+                try:
+                    result = await dispatch(
+                        notifiers,
+                        str(item.get("title", "")),
+                        str(item.get("text", "")),
+                        mode=str(self._cfg("dispatch_mode", "sequential")),
+                        retries=int(self._cfg("channel_retries", 2)),
+                        breaker=self._breaker,
+                    )
+                except Exception as exc:
+                    self.logger.warning("补发失败 (%s)", type(exc).__name__)
+                    counts["failed"] += 1
+                    self.store.finish_attempt(
+                        uid,
+                        dict(
+                            item,
+                            attempts=int(item.get("attempts", 0)) + 1,
+                            last_try_ts=time.time(),
+                            reason="failed",
+                        ),
+                    )
+                    continue
+                self._track_delivery(result)
+                if result.ok:
+                    counts["delivered"] += 1
+                    if item.get("report_date"):
+                        self._mark_report(
+                            str(item["event"]), item["report_date"], "delivered"
+                        )
+                    self.store.finish_attempt(uid, None)
+                    self.store.append_event(
+                        dict(
+                            kind="resend",
+                            event=item.get("event", ""),
+                            target=item.get("target", ""),
+                            delivered=result.delivered,
+                            ok=True,
+                        )
+                    )
+                else:
+                    counts["failed"] += 1
+                    self.store.finish_attempt(
+                        uid,
+                        dict(
+                            item,
+                            attempts=int(item.get("attempts", 0)) + 1,
+                            last_try_ts=time.time(),
+                            failed=result.failed,
+                            skipped=result.skipped,
+                            reason="failed" if result.failed else "breaker",
+                        ),
+                    )
+            counts["pending"] = len(self.store.pending_undelivered())
+            return counts
 
     def _history_events(self, limit: int = 10) -> list[dict[str, Any]]:
         """返回最近的状态切换事件（最新在前）。"""
@@ -759,7 +946,7 @@ class WatchMixin:
         if watcher is None:
             return
         events = await watcher.check()
-        if not events:
+        if not events or self._maintenance_active():
             return
         umo = str(self._cfg("platform_umo", "") or "") or None
         locale = await self._get_locale_for(umo)
@@ -790,22 +977,4 @@ class WatchMixin:
             await self._send_rendered(f"group:{kind}", title, body, f"group:{group}")
 
     async def _maybe_daily_summary(self, now: datetime | None = None) -> bool:
-        """到点后每天发送一次昨日/近 7 天摘要；已发过返回 False。"""
-        if not bool(self._cfg("daily_summary_enable", False)):
-            return False
-        parsed = _parse_hhmm(self._cfg("daily_summary_time", "08:00"))
-        if parsed is None:
-            return False
-        now = now or datetime.now()
-        if (now.hour, now.minute) < parsed:
-            return False
-        today = now.strftime("%Y-%m-%d")
-        meta = self.store.get_meta()
-        if meta.get("daily_summary_date") == today:
-            return False
-        title, body = await self._render_daily_summary(now)
-        await self._send_rendered("daily", title, body, "daily")
-        meta["daily_summary_date"] = today
-        self.store.set_meta(meta)
-        self.logger.info("已发送每日摘要（%s）", today)
-        return True
+        return await self._due_report("daily", now)

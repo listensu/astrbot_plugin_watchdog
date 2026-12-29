@@ -18,6 +18,8 @@ jobs:
       - run: ruff format --isolated --no-cache --check .
       - name: Check view scripts syntax
         run: node --check views/status/app.js
+      - name: Smoke test bilingual view
+        run: python scripts/check_view.py
       - name: Type check all plugin modules
         run: >-
           mypy --ignore-missing-imports --follow-imports=silent

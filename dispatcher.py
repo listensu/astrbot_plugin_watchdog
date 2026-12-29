@@ -30,6 +30,8 @@ class DispatchResult:
     failed: list[str]  # 尝试过但失败的渠道 name
     skipped: list[str] = field(default_factory=list)  # 熔断跳过、未尝试的渠道 name
 
+    elapsed_ms: dict[str, float] = field(default_factory=dict)
+
     @property
     def ok(self) -> bool:
         return bool(self.delivered)
@@ -140,8 +142,12 @@ async def dispatch(
     if not unique:
         return DispatchResult(delivered=[], failed=[], skipped=[])
 
+    elapsed: dict[str, float] = {}
+
     async def _try(n: BaseNotifier) -> bool:
+        start = time.monotonic()
         ok = await _send_with_retry(n, title, text, retries)
+        elapsed[n.name] = round((time.monotonic() - start) * 1000, 1)
         if breaker is not None:
             if ok:
                 breaker.record_success(n.name)
@@ -168,7 +174,9 @@ async def dispatch(
             if r is True  # type: ignore[comparison-overlap]
         ]
         failed = [n.name for n, r in zip(active, results) if r is not True]  # type: ignore[comparison-overlap]
-        return DispatchResult(delivered=delivered, failed=failed, skipped=skipped)
+        return DispatchResult(
+            delivered=delivered, failed=failed, skipped=skipped, elapsed_ms=elapsed
+        )
 
     # 默认按序降级。
     delivered = []
@@ -183,4 +191,6 @@ async def dispatch(
             delivered.append(n.name)
             break  # 按序降级：首个成功即停止
         failed.append(n.name)
-    return DispatchResult(delivered=delivered, failed=failed, skipped=skipped)
+    return DispatchResult(
+        delivered=delivered, failed=failed, skipped=skipped, elapsed_ms=elapsed
+    )

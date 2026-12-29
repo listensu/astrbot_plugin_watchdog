@@ -140,6 +140,8 @@ class QQWatchdogPlugin(
         self._sys_sampler = SystemSampler(data_dir)
 
         # 渠道熔断器：单渠道连续失败达阈值后临时跳过（内存态）。
+        self._cycle_lock = asyncio.Lock()
+        self._resend_lock = asyncio.Lock()
         self._breaker = ChannelBreaker(
             threshold=_safe_int(self._cfg("channel_breaker_threshold", 3), 3),
             cooldown=_safe_int(self._cfg("channel_breaker_cooldown", 300), 300),
@@ -1331,6 +1333,8 @@ class QQWatchdogPlugin(
             yield event.plain_result(t("cmd_admin_only", await self._locale(event)))
             return
         locale = await self._locale(event)
+        if self._cfg("napcat_process", ""):
+            await self._sample_napcat()
         snap = self._system_snapshot()
         if not snap.get("available"):
             yield event.plain_result(
@@ -1430,6 +1434,23 @@ class QQWatchdogPlugin(
                 ),
             ]
         )
+        nap = snap.get("napcat")
+        if nap:
+            if nap.get("available"):
+                pct = nap.get("cpu_percent")
+                cpu_text = f"{pct}%" if pct is not None else "—"
+                parts.append(
+                    f"\nNapCat ×{nap['count']} · CPU {cpu_text} · RSS {format_bytes(nap['rss_bytes'])}"
+                )
+            else:
+                parts.append(
+                    "\nNapCat · "
+                    + (
+                        "No visible process"
+                        if locale.startswith("en")
+                        else "未找到可见进程"
+                    )
+                )
         yield event.plain_result("".join(parts))
 
     @filter.command("wd_balance", alias=COMMAND_ALIASES["wd_balance"])

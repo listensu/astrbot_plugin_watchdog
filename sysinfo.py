@@ -351,3 +351,56 @@ class SystemSampler:
             "sent_rate_bps": sent_rate,
             "recv_rate_bps": recv_rate,
         }
+
+
+class NapCatSampler:
+    """按进程名采样。只保留总量，Node 进程必须含 NapCat 启动标识。"""
+
+    def __init__(self) -> None:
+        self.previous: dict[tuple[int, float], float] = {}
+        self.at = 0.0
+
+    def sample(self, name: str) -> dict[str, Any]:
+        target = name.casefold().removesuffix(".exe")
+        if not target or psutil is None:
+            return {"available": False}
+        now = time.monotonic()
+        current = {}
+        rss = 0
+        used = 0.0
+        measured = False
+        try:
+            for proc in psutil.process_iter(["name"]):
+                actual = (
+                    str(proc.info.get("name") or "").casefold().removesuffix(".exe")
+                )
+                if target != actual and not (target == "napcat" and actual == "node"):
+                    continue
+                try:
+                    if actual == "node" and not any(
+                        "napcat" in part.casefold() for part in proc.cmdline()
+                    ):
+                        continue
+                    key = (proc.pid, proc.create_time())
+                    cpu = proc.cpu_times()
+                    total = cpu.user + cpu.system
+                    rss += proc.memory_info().rss
+                    current[key] = total
+                    if key in self.previous:
+                        used += max(0.0, total - self.previous[key])
+                        measured = True
+                except (psutil.Error, OSError):
+                    continue
+        except (psutil.Error, OSError):
+            return {"available": False}
+        elapsed = now - self.at
+        self.previous = current
+        self.at = now
+        return dict(
+            available=bool(current),
+            count=len(current),
+            rss_bytes=rss,
+            cpu_percent=round(100 * used / elapsed, 1)
+            if measured and elapsed > 0
+            else None,
+        )

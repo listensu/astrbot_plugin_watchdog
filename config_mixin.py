@@ -470,18 +470,16 @@ class ConfigMixin:
         """读取某目标的状态快照；主目标兼容旧版顶层 state。"""
         states = self.store.get_states()
         saved = states.get(target)
-        if saved is None and target == self._primary_target:
+        if not states and target == self._primary_target:
             saved = self.store.get_state()
         return saved if isinstance(saved, dict) else None
 
     def _persist_target_state(self, target: str, sm: WatchStateMachine) -> None:
         """持久化某目标快照；主目标同步写旧版顶层 state 保持兼容。"""
         snap = sm.snapshot.to_dict()
-        states = self.store.get_states()
-        states[target] = snap
-        self.store.set_states(states)
-        if target == self._primary_target:
-            self.store.set_state(snap)
+        self.store.set_target_state(
+            target, snap, primary=target == self._primary_target
+        )
 
     def _make_probe(self, target: str) -> Any:
         """按目标构造探活器：服务目标用 ServiceProbe，平台目标用 PlatformProbe。"""

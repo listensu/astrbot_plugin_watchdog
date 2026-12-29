@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
+import uuid
 import time
 from pathlib import Path
 from typing import Any
@@ -96,6 +98,7 @@ class WatchStore:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._cache: dict[str, Any] | None = None
         self._dirty = False
+        self._warn_after = 0.0
 
     def load(self) -> dict[str, Any]:
         """读取完整状态字典；文件不存在或损坏时返回带默认结构的字典。"""
@@ -106,8 +109,8 @@ class WatchStore:
     def save(self, data: dict[str, Any]) -> None:
         """原子写入状态字典（立即落盘）。"""
         self._cache = copy.deepcopy(data)
-        self._write_disk(self._cache)
-        self._dirty = False
+        self._dirty = True
+        self.flush()
 
     def save_deferred(self, data: dict[str, Any]) -> None:
         """更新缓存并标脏，等 flush() 再落盘（用于高频簿记）。"""
@@ -118,7 +121,15 @@ class WatchStore:
         """把延迟写入的改动落盘；无脏数据时是空操作。"""
         if not self._dirty or self._cache is None:
             return
-        self._write_disk(self._cache)
+        try:
+            self._write_disk(self._cache)
+        except OSError as exc:
+            if time.monotonic() >= self._warn_after:
+                self._warn_after = time.monotonic() + 300
+                logging.getLogger(__name__).warning(
+                    "看门狗状态写入失败，将重试 (%s)", type(exc).__name__
+                )
+            return
         self._dirty = False
 
     # ---- 便捷方法 ----
@@ -130,6 +141,42 @@ class WatchStore:
         data = self.load()
         data["state"] = state
         self.save(data)
+
+    def set_target_state(
+        self, target: str, snapshot: dict[str, Any], *, primary: bool
+    ) -> None:
+        data = self.load()
+        if not isinstance(data.get("states"), dict):
+            data["states"] = {}
+        data["states"][target] = snapshot
+        if primary:
+            data["state"] = snapshot
+        self.save(data)
+
+    def indexed_pending(self) -> list[dict[str, Any]]:
+        """延迟为升级前遗留的队列条目分配 ID。"""
+        raw = self.pending_undelivered()
+        items = [i for i in raw if isinstance(i, dict)]
+        changed = len(items) != len(raw)
+        for item in items:
+            if not item.get("id"):
+                item["id"] = uuid.uuid4().hex
+                changed = True
+        if changed:
+            self.set_undelivered(items)
+        return items
+
+    def finish_attempt(self, item_id: str, updated: dict[str, Any] | None) -> None:
+        # 在 await 之后重新读取，避免覆写新入队的告警。
+        items = self.pending_undelivered()
+        for idx, item in enumerate(items):
+            if isinstance(item, dict) and item.get("id") == item_id:
+                if updated is None:
+                    items.pop(idx)
+                else:
+                    items[idx] = updated
+                self.set_undelivered(items)
+                return
 
     def get_bindings(self) -> dict[str, str]:
         bindings = self.load().get("bindings", {})
@@ -249,13 +296,9 @@ class WatchStore:
     def _write_disk(self, data: dict[str, Any]) -> None:
         """原子写入状态字典；紧凑 JSON（无缩进），省体积与序列化开销。"""
         tmp = self.path.with_suffix(".json.tmp")
-        try:
-            with tmp.open("w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-            tmp.replace(self.path)
-        except OSError:
-            # 落盘失败不应导致插件崩溃（FR-8.1）。
-            pass
+        with tmp.open("w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        tmp.replace(self.path)
 
     @staticmethod
     def _empty() -> dict[str, Any]:

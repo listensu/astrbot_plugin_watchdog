@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import uuid
 from .dispatcher import dispatch
 from .i18n import format_duration
 from .i18n import t
@@ -18,7 +19,7 @@ from .notifiers import WeComNotifier
 from .state_machine import WatchStateMachine
 from .utils import _day_key
 from .utils import _now_text
-from .utils import _safe_int
+from .utils import _safe_int, normalize_channel_name
 from .utils import _sum_days
 from .utils import is_english_locale
 from datetime import datetime
@@ -527,7 +528,9 @@ class AlertMixin:
                 else 0
             ),
             reason=sm.snapshot.last_error,
-            duration=self._offline_duration_seconds(sm),
+            duration=sm.snapshot.last_outage_seconds
+            if event == "recover"
+            else self._offline_duration_seconds(sm),
             target=target_label,
             flap_count=int(sm.snapshot.flap_count or 0),
             level=int(sm.snapshot.escalate_level or 0),
@@ -598,6 +601,39 @@ class AlertMixin:
         label = ", ".join(target for _ev, target, _sm in items)
         await self._send_rendered(event, title, body, label)
 
+    def _routed_notifiers(
+        self, channels: list[str] | None, built: list[BaseNotifier] | None = None
+    ) -> list[BaseNotifier]:
+        if built is None:
+            built = self._build_notifiers()
+        if not channels:
+            return built
+        keys = {normalize_channel_name(k) for k in channels}
+        return [
+            n
+            for n in built
+            if n.name in keys
+            or (
+                n.name.startswith("platform:")
+                and ("platform" in keys or n.name[9:] in keys)
+            )
+        ]
+
+    def _track_delivery(self, result) -> None:
+        # 一次渠道分发计一次，耗时包括渠道内退避，跳过熔断渠道。
+        meta = self.store.get_meta()
+        stats = meta.setdefault("delivery_stats", {})
+        for channel in result.delivered + result.failed:
+            row = stats.setdefault(
+                channel.split(":")[0], dict(sent=0, ok=0, streak=0, total_ms=0.0)
+            )
+            success = channel in result.delivered
+            row["sent"] += 1
+            row["ok"] += int(success)
+            row["streak"] = 0 if success else row["streak"] + 1
+            row["total_ms"] += result.elapsed_ms.get(channel, 0.0)
+        self.store.set_meta(meta)
+
     async def _send_rendered(
         self,
         event: str,
@@ -606,24 +642,13 @@ class AlertMixin:
         target_label: str,
         *,
         channels: list[str] | None = None,
-    ) -> None:
-        """把渲染好的告警发到渠道并记录；全失败入未送达队列。"""
-        notifiers = self._build_notifiers()
-        if channels:
-            allowed = set(channels)
-            notifiers = [n for n in notifiers if n.name in allowed]
-        if not notifiers:
-            self.logger.warning("无可用告警渠道，告警未送达")
-            self.store.append_event(
-                {
-                    "kind": "alert",
-                    "event": event,
-                    "target": target_label,
-                    "delivered": [],
-                    "reason": "no channel",
-                }
-            )
-            return
+        report_date: str = "",
+    ) -> str:
+        """返回 delivered / queued / unavailable / failed，避免把尝试当作送达。"""
+        notifiers = self._routed_notifiers(channels)
+        if not notifiers and (report_date or event == "test"):
+            self.logger.warning("无可用渠道，%s 未发送", event)
+            return "unavailable"
         if event in ("offline", "recover", "repeat", "escalate"):
             row = await self._build_alert_button_row(event, target_label)
             for notifier in notifiers:
@@ -638,6 +663,7 @@ class AlertMixin:
             retries=int(self._cfg("channel_retries", 2)),
             breaker=self._breaker,
         )
+        self._track_delivery(result)
         self.store.append_event(
             {
                 "kind": "alert",
@@ -649,11 +675,21 @@ class AlertMixin:
             }
         )
         if not result.ok:
+            if event == "test":
+                return "failed"
             # FR-5.3：全部失败 → 落盘未送达告警，等待定期重试 / 恢复补发 / /wd_resend。
             self.store.add_undelivered(
                 {
                     "event": event,
                     "target": target_label,
+                    "id": uuid.uuid4().hex,
+                    "channels": list(channels or []),
+                    "report_date": report_date,
+                    "reason": "failed"
+                    if result.failed
+                    else ("breaker" if result.skipped else "unavailable"),
+                    "failed": result.failed,
+                    "skipped": result.skipped,
                     "title": title,
                     "text": body,
                     "ts": time.time(),
@@ -661,9 +697,11 @@ class AlertMixin:
                     "last_try_ts": 0.0,
                 }
             )
-            self.logger.error("所有渠道均发送失败，告警已本地记录")
+            self.logger.error("本轮未送达，告警已加入补发队列")
+            return "queued"
         else:
             self.logger.info("告警已送达: %s", ", ".join(result.delivered))
+            return "delivered"
 
     # ------------------------------------------------------------------
     # 心跳兜底：监听被监控端消息

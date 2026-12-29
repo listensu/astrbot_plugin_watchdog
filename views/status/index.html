@@ -30,6 +30,7 @@
       </button>
     </nav>
     <div class="top-actions">
+      <button type="button" class="btn btn-ghost" id="language">English</button>
       <button type="button" class="btn btn-ghost dash-only" id="btnRefresh" data-act="refresh">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4.5V10h-5.5"/></svg>
         刷新
@@ -206,9 +207,16 @@
     </div>
   </section>
 
-  <section class="panel" aria-label="最近事件">
+  <section class="panel" aria-labelledby="retryTitle">
     <div class="panel-head">
-      <h2>最近事件 <span class="panel-sub">最近的状态切换记录</span></h2>
+      <h2 id="retryTitle">补发队列</h2>
+      <span class="count-pill" id="retryCount">0</span>
+    </div>
+    <div class="retry-list" id="retryList"></div>
+  </section>
+  <section class="panel" aria-label="事件时间线">
+    <div class="panel-head">
+      <h2>事件时间线 <span class="panel-sub">最近的状态切换记录</span></h2>
       <span class="count-pill" id="eventCount">0 条</span>
     </div>
     <div id="events">

@@ -560,3 +560,26 @@
     .settings-footer-actions { width: 100%; }
     .settings-footer-actions .btn { flex: 1 1 auto; }
   }
+
+  .retry-row, .napcat-row {display:flex; align-items:center; flex-wrap:wrap; gap:12px; border-top:1px solid var(--border); padding:14px 0}
+  .retry-row:last-child {padding-bottom:0}
+  .retry-row strong, .napcat-row strong {font-size:13px; overflow-wrap:anywhere}
+  .retry-row > div {flex:1 1 220px; min-width:0; overflow-wrap:anywhere}
+  .retry-row small, .napcat-row {font-size:12px; line-height:1.7; color:var(--muted)}
+  .retry-row small {display:block}
+  .retry-next {color:var(--amber)}
+  .retry-list {max-height:380px; overflow:auto}
+  .q-clear {font-size:13px; color:var(--green); margin:0}
+  .delivery {display:flex; gap:12px; flex-wrap:wrap; margin:9px 0 3px; font-size:11px; color:var(--muted)}
+  .delivery b {display:block; font-size:14px; font-weight:600; color:var(--accent-soft); font-variant-numeric:tabular-nums}
+  .napcat-row {margin-top:10px; padding-bottom:0}
+  .napcat-row strong {color:var(--text)}
+  #events {max-height:450px; overflow:auto}
+  #events .ev-time {border-left:2px solid var(--accent);padding-left:8px;white-space:normal}
+  #events .ev-row[data-state="OFFLINE"] .ev-time {border-color:var(--danger)}
+  #events .ev-row[data-state="ONLINE"] .ev-time {border-color:var(--green)}
+  #events .ev-reason {white-space:normal;overflow-wrap:anywhere}
+  #events .ev-row,#events .ev-head {min-width:0}
+  .top-actions {flex-wrap:wrap}
+  @media(min-width: 900px){#events .ev-head,#events .ev-row {grid-template-columns:119px minmax(86px,1fr) 110px 117px minmax(130px,1.8fr)}}
+  @media(max-width: 899px){#events .ev-head{display:none} #events .ev-row{grid-template-columns:minmax(0,1fr) auto} #events .ev-reason{grid-column:1 / -1}}

@@ -430,6 +430,14 @@
     "usage_weekly_time": {
       "description": "Weekly usage report time (HH:MM)",
       "hint": "Local time; sent once on the first probe cycle after the time is reached."
+    },
+    "report_catchup_hours": {
+      "description": "Report catch-up window (hours)",
+      "hint": "Set to 0 to disable. Send the latest missed daily or weekly report for its original reporting period."
+    },
+    "napcat_process": {
+      "description": "NapCat process name",
+      "hint": "Leave empty to disable. NapCat also matches Node processes launched with a NapCat identifier. Only locally visible processes can be measured."
     }
   },
   "views": {

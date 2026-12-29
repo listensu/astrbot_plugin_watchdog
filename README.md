@@ -4,13 +4,15 @@
 [![Release](https://img.shields.io/github/v/release/listensu/astrbot_plugin_watchdog?color=27a7d8&label=Release)](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](https://opensource.org/licenses/AGPL-3.0)
 
-[**下载最新 zip / 查看 Release →**](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest)
+[**下载插件 ZIP**](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest/download/astrbot_plugin_qq_watchdog.zip) · [最新发布](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest) · [完整更新日志](https://github.com/listensu/astrbot_plugin_watchdog/blob/master/CHANGELOG.md)
 
-监控 AstrBot 的 QQ 机器人（OneBot v11 / `aiocqhttp`）以及 Telegram、Discord、Slack、Satori、KOOK、飞书、钉钉、Misskey 等平台实例是否在线，掉线时优先通过官方机器人（平台会话）推送告警，邮件、Webhook、企业微信、钉钉、Bark、Server酱、Telegram 等渠道兜底，恢复时通知你。带连续失败防抖、告警冷却、静默时段与心跳兜底，避免网络抖动误报。
+看门狗会检查 AstrBot 的 QQ（OneBot v11）、Telegram、Discord、Slack、飞书等平台是否在线。掉线时优先通过独立的平台会话发送告警，失败后可转用邮件、Webhook 等渠道。恢复时会通知你本次掉线持续了多久。
+
+**v1.5.0** 支持在看板逐条补发告警、查看渠道送达率和最近 30 条状态变化。重启后可补发错过的报表，还可按需启用 NapCat 资源监控。
 
 ## ✨ 功能
 
-- **探活**：平台实例专用探活 → HTTP `/get_status` → 消息心跳自动降级；除 OneBot（`get_status`）外，内置 Telegram / Discord / Slack / Satori / KOOK / 飞书 / 钉钉 / Misskey 八种适配器专用检测器（调各平台客户端接口确认在线并取机器人账号），其它适配器自动回落 `get_status` 或消息心跳；可选账号登录态（`check_login_info`，OneBot）与群活跃度（`watch_groups`）检查；连续失败 3 次判掉线，连续成功 2 次判恢复。
+- **探活**：优先读取平台状态，未知时回退到 HTTP 或近期消息，明确离线时停止回退；除 OneBot（`get_status`）外，内置 Telegram / Discord / Slack / Satori / KOOK / 飞书 / 钉钉 / Misskey 八种适配器专用检测器（调各平台客户端接口确认在线并取机器人账号），其它适配器自动回落 `get_status` 或消息心跳；可选账号登录态（`check_login_info`，OneBot）与群活跃度（`watch_groups`）检查；连续失败 3 次判掉线，连续成功 2 次判恢复。
 - **多目标**：`watch_targets` 可同时监控多个平台实例，各自独立状态机、告警与统计；`service_targets` 可顺带监控 HTTP / TCP 服务（`名称=http://...` 或 `名称=tcp://...`）。
 - **告警渠道**：平台会话（`qq_official` / `webchat`，推荐首选）、邮件（SMTP）、Webhook，以及企业微信、钉钉、Bark、Server酱、Telegram 五个独立推送渠道；支持按序降级、并行广播、单渠道重试与连续失败熔断；全部失败时告警落盘补发（含 `/wd_resend`）。看板「通知渠道」面板显示各渠道启用 / 配置状态、熔断与最近测试结果（持久化到 `state.json`，重启后保留），并支持单渠道一键测试。
 - **Webhook 预设**：`generic` / `wecom` / `dingtalk` / `feishu` / `bark` / `pushplus` / `serverchan` / `discord` / `slack` / `telegram` / `gotify` / `ntfy`，群机器人填 `webhook_secret` 自动加签；支持 `webhook_template` 自定义 JSON 请求体模板与 `webhook_sign_enable` HMAC-SHA256 签名（`X-Watchdog-Timestamp` / `X-Watchdog-Signature`）。这五个常用推送渠道同时提供独立配置项（见下方「更多推送渠道」），不必再绕 Webhook 配置。
@@ -28,9 +30,11 @@
 
 ## 📦 安装
 
-1. 将 `astrbot_plugin_qq_watchdog.zip` 上传到 AstrBot WebUI → 插件管理；或把整个目录放入 `data/plugins/`（目录名必须为 `astrbot_plugin_qq_watchdog`）。
-2. 重启 AstrBot 或重载插件。
-3. 依赖：`httpx`（随 AstrBot 主环境已有）；邮件渠道使用标准库 `smtplib`，无需额外安装第三方依赖。
+需要 **AstrBot 4.30.0+**。插件使用 AstrBot 环境中的 `httpx` 和 Python 标准库，无需单独安装邮件依赖。
+
+1. 在 [Releases](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest) 的 **Assets** 下载 `astrbot_plugin_qq_watchdog.zip`。请跳过 GitHub 自动生成的 Source code 压缩包。
+2. 在 AstrBot WebUI → 插件管理上传安装包，然后重载插件。手动安装时，确认 `metadata.yaml` 位于 `data/plugins/astrbot_plugin_qq_watchdog/` 下。
+3. 用 `/wd_probe` 核对目标实例和在线状态，配置通知渠道后用 `/wd_test` 发送测试通知。
 
 ## 🛠️ 快速配置
 
@@ -53,6 +57,9 @@ WebUI → 插件管理 → 看门狗 → 插件配置，常用项如下（完整
 | `serverchan_enable` / `serverchan_sendkey` | 关 / 空 | Server酱 SendKey（`SCT...` Turbo 或 `sctp...` Server酱³，自动匹配接口） |
 | `telegram_enable` / `telegram_bot_token` / `telegram_chat_id` / `telegram_api_base` | 关 / 空 / 空 / `https://api.telegram.org` | Telegram Bot Token、接收 Chat ID 与可选反向代理地址 |
 | `platform_enable` / `platform_channel` / `platform_umo` | 关 / `webchat` / 空 | 平台会话告警（推荐首选）；也可用 `/wd_bind <渠道>` 绑定当前会话 |
+| `report_catchup_hours` | 24 | 跨日补发窗口（0–24 小时），0 关闭跨日补发，不影响当天到点推送 |
+| `napcat_process` | 空 | 留空关闭。填写 NapCat 可在服务器状态和 `/wd_sys` 查看本机可见的 NapCat 进程 |
+| `undelivered_retry_interval` | 300 | 自动补发基础间隔（秒），0 停止自动重试和恢复触发的补发，仍可人工补发 |
 | `repeat_alert_interval` / `flap_window` / `flap_hits` | 1800 / 300 / 3 | 持续离线每 30 分钟提醒一次；5 分钟窗口内掉线 3 次判抖动只发一条 |
 | `quiet_hours` / `quiet_weekdays` / `quiet_dates` | `23:00-07:00` / 空 / 空 | 静默时段及生效星期/日期；默认夜间静默，紧急告警仍送达（`quiet_urgent_exception`） |
 | `maintenance_windows` | 空 | 计划维护窗口（如 `2026-12-25 02:00-03:00`，逗号/换行分隔）；窗口内暂停所有告警但仍探活与统计 |
@@ -305,7 +312,26 @@ AstrBot 本身不提供余额查询；插件读取 `context.get_all_providers()`
 - **授权码安全**：邮箱授权码、Webhook 签名密钥、`http_token`、各渠道 Token / Key 在 WebUI 掩码显示，但会由框架明文写入 `data/config/astrbot_plugin_qq_watchdog_config.json`，提交仓库或截图前请检查；插件自身只保存 MD5 指纹。状态看板「导出设置」不会包含任何密钥字段（`email_password`、`webhook_secret`、`http_token`、`dingtalk_secret`、`bark_key`、`serverchan_sendkey`、`telegram_bot_token`），导入时这些字段留空则保持原值。
 - 建议不要关闭 `admins_only`；渠道优先级推荐「平台会话（官方机器人）优先、邮件兜底」，不要只配单一渠道；告警收件人先填自己邮箱测试。
 
+## 补发队列和报表
+
+- 看板里的「补发队列」显示目标、渠道限制、失败类别和预计重试时间。点「立即补发」只重试该条。`/wd_resend` 重试整个队列。人工操作可在维护期间执行，仍遵守渠道限制和熔断。队列最多保存 100 条，超过 24 小时过期。
+- 从旧版本升级时，缺少原渠道记录的旧升级告警会暂停补发，避免发错会话。其他历史条目会自动补上编号。
+- 渠道统计从本版启用后累计，按渠道实际参与分发的次数计数。平均耗时含该次内部重试与退避。跳过的熔断渠道和独立渠道测试不计入。送达表示接口返回成功，无法确认收件人已读。
+- 每日摘要、周报和两种 Token 报表独立去重。启用后至少巡检过一次的任务若错过推送，重启后会检查最近一个计划时刻。跨日时按原定日期计算，超出或恰好达到窗口不再补发。首次启用不会追溯昨日计划。已入队报表由补发队列接管。
+- 右上角可切换中文或英文。自定义模板、目标名和外部服务原始消息保持原文。
+
+## NapCat 资源监控
+
+在「设置 → 监控与探活」填写 `NapCat`，或填写实际的独立进程名称。插件按进程名匹配，忽略大小写和 `.exe` 后缀。识别 Node 时还会检查启动参数是否包含 NapCat 标识。显示匹配的进程数量、合计 RSS 和 CPU。首轮只建立 CPU 基线，多核累计值可能超过 100%。需要 psutil，且进程对 AstrBot 可见。分开部署的容器通常无法互相看见进程，未匹配时不会将机器人判为掉线。
+
 ## ⚠️ 兼容与升级
+
+从 **v1.4.7** 可直接覆盖安装，原有配置和统计保留。升级后请检查「补发队列」，缺少渠道记录的旧升级告警会暂停补发。
+
+| v1.5.0 新配置 | 默认值 | 何时修改 |
+| --- | --- | --- |
+| `report_catchup_hours` | 24 小时 | 希望缩短跨日补发窗口时调小，设为 0 仅保留当日推送 |
+| `napcat_process` | 空 | 需要采样且 AstrBot 能看到该进程时，填写 `NapCat` 或实际进程名 |
 
 - 需要 **AstrBot 4.30.0+**（已在 4.30.5 验证）、Python 3.10+；网络请求全部异步（`httpx`；SMTP 使用标准库 `smtplib` 经 `asyncio.to_thread` 发送，不阻塞事件循环）。
 - v4.30.5 多机器人环境里 `meta.id` 是实例 ID，`aiocqhttp` 是适配器类型名；`watch_target` 两者都可填，插件会优先精确匹配实例 ID。
@@ -316,7 +342,7 @@ AstrBot 本身不提供余额查询；插件读取 `context.get_all_providers()`
 
 - **在线却一直报掉线？** `watch_target` 可能填了类型名但实际应填实例 ID；用 `/wd_probe` 查看解析结果后改成正确实例 ID。
 - **邮件报 `SMTPSenderRefused: 502`？** 检查发件人/账号是否为完整邮箱地址、授权码是否正确（不是登录密码），以及 SSL/端口是否匹配（465 开 SSL，587 走 STARTTLS）。
-- **告警没收到？** 检查是否处于冷却期、静默时段或被 `/wd_mute`，以及渠道配置是否完整（`/wd_check` 和 `/wd_test` 可定位）；未送达告警会在恢复时或 `/wd_resend` 补发。
+- **告警没收到？** 检查是否处于冷却期、静默时段或被 `/wd_mute`，以及渠道配置是否完整（`/wd_check` 和 `/wd_test` 可定位）；可在看板「补发队列」查看原因并单条重试，或使用 `/wd_resend` 重试整个队列。
 - **修改配置后不生效？** 在 WebUI 配置表单保存后重载插件；若用状态看板「设置」页保存，插件会自动重建渠道、目标与探活器，立即生效。WebUI 配置文案已支持中英文切换。
 - **保存设置提示「包含不支持的选项」？** 旧版页面或旧配置可能把 `platform_channel` 的值（`qq_official` / `webchat`）误存进渠道优先级；请强制刷新页面（Ctrl+F5）后重新勾选保存，插件会自动忽略不支持的选项。
 
@@ -324,7 +350,8 @@ AstrBot 本身不提供余额查询；插件读取 `context.get_all_providers()`
 
 ```
 cd astrbot_plugin_qq_watchdog
-python -m pytest tests/ -q          # 366 passed
+python -m pytest tests/ -q
+python scripts/check_view.py        # Chrome 与 Node，本地模拟桥接
 python -m ruff check --isolated --no-cache .
 python -m ruff format --isolated --no-cache --check .
 ```
@@ -333,31 +360,13 @@ CI 见 `.github/workflows/ci.yml`：ruff、全模块 mypy、看板脚本 `node -
 
 ## 📜 更新日志
 
-当前版本：`1.4.7`（2026-12-24，详见 [Releases](https://github.com/listensu/astrbot_plugin_watchdog/releases) 与 [CHANGELOG.md](CHANGELOG.md)）
+### [v1.5.0 · 告警恢复、逐条补发与跨日报表](https://github.com/listensu/astrbot_plugin_watchdog/releases/tag/v1.5.0)
 
-> 本表**只保留当前版本**；完整历史见 [CHANGELOG.md](CHANGELOG.md)。纯文档更新不记入本表。
+- 持续离线只记一次。恢复途中再次失败时，重新计算连续成功次数。明确离线时，旧消息不会触发误恢复。
+- 补发时保留原渠道限制。看板可逐条重试，并显示渠道送达率、平均耗时和连续失败次数。
+- 错过的报表按原计划日期补发。看板支持中英文切换和可选的 NapCat 进程采样。
 
-### 新增
-
-- **设置导出 / 导入**：状态看板「设置」页新增「导出设置」「导入设置」按钮。导出为 JSON 文件，**不包含任何密钥**（`email_password`、`webhook_secret`、`http_token`、`dingtalk_secret`、`bark_key`、`serverchan_sendkey`、`telegram_bot_token` 均排除）；导入时按配置表单校验，未知 / 非法项跳过并在提示中回报，密钥字段留空保持原值，导入前自动备份配置文件。
-- **运行趋势历史持久化**：运行趋势采样写入数据目录 `trend_history.json`，重启 AstrBot 后曲线接续而不清零。
-- **渠道测试结果持久化**：看板单渠道测试的最近结果写入 `state.json`（`channel_tests`，保留 30 天），重启后「通知渠道」仍显示最近一次测试结果。
-- **容器场景自动检测**：看板「自动检测」默认扫描 `127.0.0.1`、`host.docker.internal` 与常见服务名 `napcat` 的 `3000 / 3001 / 5700 / 6700` 端口（共 12 个候选）；容器部署时可直接命中 `http://napcat:3000/get_status`，候选列表显示主机 / 端口与延迟。
-
-### 修复
-
-- **英文会话默认告警模板仍是中文**：未自定义模板时按会话语言回退内置英文模板；自定义模板含非法占位符时也按当前语言回退对应内置文案。
-- **飞书探活把成功响应误判失败**：`fetch_lark_bot_info` 原先把飞书返回的 `code=0` 当成失败（`or -1`），导致飞书 bot info 探活误报「获取飞书访问令牌失败」；现改为显式判断非 `None` 后按 `!= 0` 判错。
-- **`http_token` 未按密钥掩码**：配置表单补充 `secret: true`，WebUI 中与其他密钥字段一样以密码框显示。
-
-### 改进
-
-- **看板自动检测说明**：更新 README、设置页与英文文案，补充容器场景自动检测与候选主机（`127.0.0.1` / `host.docker.internal` / `napcat`）说明；检测结果显示主机 / 端口。
-- **测试补盲与文档同步**：新增英文模板回退、渠道测试持久化、趋势历史持久化、设置导出 / 导入、看板 JS 静态冒烟与覆盖率补盲用例；全量测试 366 条（30 文件），覆盖率 95%；mypy 25 模块、ruff、`node --check` 全绿。README 同步补充数据文件、密钥导出说明与容器自动检测说明。
-
-### 升级说明
-
-- 从 1.4.6 直接覆盖安装即可，已有配置与统计数据保留；本版本无新增配置项。`state.json` 会自动兼容新增的 `channel_tests` 字段，趋势历史首次启动后自动生成 `trend_history.json`。安装包、SHA-256 校验和与已知问题见 [Releases](https://github.com/listensu/astrbot_plugin_watchdog/releases)。
+[所有版本的更新记录](https://github.com/listensu/astrbot_plugin_watchdog/blob/master/CHANGELOG.md) · [安装包及校验值](https://github.com/listensu/astrbot_plugin_watchdog/releases)
 
 ## 📮 问题反馈
 

@@ -430,6 +430,14 @@
     "usage_weekly_time": {
       "description": "用量周报发送时间（HH:MM）",
       "hint": "本地时间；当天到点后的首轮探活周期发送一次。"
+    },
+    "report_catchup_hours": {
+      "description": "报表跨日补发窗口（小时）",
+      "hint": "0 关闭。补发窗口内最近一次错过的摘要、周报和用量推送，按原计划日期统计。"
+    },
+    "napcat_process": {
+      "description": "NapCat 进程名称",
+      "hint": "留空关闭。填 NapCat 可匹配 NapCat 和带 NapCat 启动标识的 Node 进程。只能查看当前系统或容器内可见的进程。"
     }
   },
   "views": {

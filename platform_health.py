@@ -45,6 +45,7 @@ class AdapterHealth:
     reason: str
     user_id: str = ""
     nickname: str = ""
+    confirmed_offline: bool = False
 
 
 def adapter_type_of(platform: Any) -> str:
@@ -137,7 +138,7 @@ async def _check_discord(platform: Any, timeout: float) -> AdapterHealth:
         except Exception as exc:  # noqa: BLE001
             return AdapterHealth(False, _exc_text("is_ready failed", exc))
         if not ready:
-            return AdapterHealth(False, "client not ready")
+            return AdapterHealth(False, "client not ready", confirmed_offline=True)
     user = getattr(client, "user", None)
     if user is not None:
         user_id = getattr(user, "id", "")
@@ -197,12 +198,12 @@ async def _check_slack(platform: Any, timeout: float) -> AdapterHealth:
 
 async def _check_satori(platform: Any, timeout: float) -> AdapterHealth:  # noqa: ARG001
     if not bool(getattr(platform, "running", False)):
-        return AdapterHealth(False, "adapter not running")
+        return AdapterHealth(False, "adapter not running", confirmed_offline=True)
     if not bool(getattr(platform, "ready_received", False)):
-        return AdapterHealth(False, "ready not received")
+        return AdapterHealth(False, "ready not received", confirmed_offline=True)
     ws = getattr(platform, "ws", None)
     if ws is None or _ws_closed(ws):
-        return AdapterHealth(False, "websocket closed")
+        return AdapterHealth(False, "websocket closed", confirmed_offline=True)
     logins = getattr(platform, "logins", None)
     if isinstance(logins, (list, tuple)) and logins:
         login = logins[0]
@@ -225,9 +226,9 @@ async def _check_kook(platform: Any, timeout: float) -> AdapterHealth:
     if client is None:
         return AdapterHealth(False, "no kook client attr")
     if not bool(getattr(client, "running", False)):
-        return AdapterHealth(False, "client not running")
+        return AdapterHealth(False, "client not running", confirmed_offline=True)
     if getattr(client, "ws", None) is None:
-        return AdapterHealth(False, "ws not connected")
+        return AdapterHealth(False, "ws not connected", confirmed_offline=True)
     get_bot_info = getattr(client, "get_bot_info", None)
     if not callable(get_bot_info):
         return AdapterHealth(False, "kook client has no get_bot_info()")
@@ -298,7 +299,9 @@ async def _check_lark(platform: Any, timeout: float) -> AdapterHealth:
     if str(getattr(platform, "connection_mode", "") or "").lower() == "socket":
         client = getattr(platform, "client", None)
         if client is not None and hasattr(client, "_conn") and client._conn is None:
-            return AdapterHealth(False, "websocket client not connected")
+            return AdapterHealth(
+                False, "websocket client not connected", confirmed_offline=True
+            )
     app_id = _text(getattr(platform, "appid", "")) or _text(
         getattr(platform, "app_id", "")
     )
@@ -331,9 +334,11 @@ async def _check_dingtalk(platform: Any, timeout: float) -> AdapterHealth:
     if stream_client is not None:
         ws = getattr(stream_client, "websocket", None)
         if ws is None:
-            return AdapterHealth(False, "websocket not connected")
+            return AdapterHealth(
+                False, "websocket not connected", confirmed_offline=True
+            )
         if _ws_closed(ws):
-            return AdapterHealth(False, "websocket closed")
+            return AdapterHealth(False, "websocket closed", confirmed_offline=True)
     get_token = getattr(platform, "get_access_token", None)
     if not callable(get_token):
         return AdapterHealth(False, "platform has no get_access_token()")

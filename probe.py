@@ -46,6 +46,7 @@ class ProbeResult:
     method: str  # instance / http / heartbeat / none
     reason: str = ""
     detail: dict[str, Any] | None = None
+    confirmed_offline: bool = False
 
 
 @dataclass
@@ -326,6 +327,8 @@ class PlatformProbe:
             )
             if result.ok:
                 return await self._apply_extra_checks(result)
+            if result.confirmed_offline:
+                return result
             last_reason = result.reason
         except asyncio.TimeoutError:
             last_reason = f"instance probe timed out ({self.timeout}s)"
@@ -342,6 +345,8 @@ class PlatformProbe:
                 )
                 if result.ok:
                     return await self._apply_extra_checks(result)
+                if result.confirmed_offline:
+                    return result
                 last_reason = result.reason
             except asyncio.TimeoutError:
                 last_reason = f"http probe timed out ({self.timeout}s)"
@@ -501,6 +506,7 @@ class PlatformProbe:
             if health is not None:
                 return ProbeResult(
                     ok=health.online,
+                    confirmed_offline=health.confirmed_offline,
                     method="instance",
                     reason="" if health.online else health.reason,
                     detail={
@@ -536,7 +542,7 @@ class PlatformProbe:
                 reason=f"get_status returned non-dict: {type(ret).__name__}",
                 detail={"raw": str(ret)[:200]},
             )
-        good = bool(ret.get("good", False))
+        good = bool(ret.get("good", ret.get("online", False)))
         online = bool(ret.get("online", True))  # 老版本无 online 字段时以 good 为准
         ok = good and online
         return ProbeResult(
@@ -544,6 +550,7 @@ class PlatformProbe:
             method="instance",
             reason="" if ok else f"get_status reports offline: {ret!r}"[:300],
             detail={"good": good, "online": online},
+            confirmed_offline=not ok and ("good" in ret or "online" in ret),
         )
 
     async def _probe_http(self) -> ProbeResult:
@@ -586,7 +593,7 @@ class PlatformProbe:
         # 协议端可能把结果包在 {"status":"ok","data":{...}} 中。
         raw_payload = data.get("data")
         payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else data
-        good = bool(payload.get("good", False))
+        good = bool(payload.get("good", payload.get("online", False)))
         online = bool(payload.get("online", True))
         ok = good and online
         return ProbeResult(
@@ -594,6 +601,7 @@ class PlatformProbe:
             method="http",
             reason="" if ok else f"/get_status reports offline: {payload!r}"[:300],
             detail={"good": good, "online": online},
+            confirmed_offline=not ok and ("good" in payload or "online" in payload),
         )
 
 
