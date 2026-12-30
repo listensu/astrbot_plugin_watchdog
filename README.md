@@ -4,48 +4,41 @@
 [![Release](https://img.shields.io/github/v/release/listensu/astrbot_plugin_watchdog?color=27a7d8&label=Release)](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](https://opensource.org/licenses/AGPL-3.0)
 
-[**下载插件 ZIP**](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest/download/astrbot_plugin_qq_watchdog.zip) · [最新发布](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest) · [完整更新日志](https://github.com/listensu/astrbot_plugin_watchdog/blob/master/CHANGELOG.md)
+[下载最新版](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest) · [更新日志](https://github.com/listensu/astrbot_plugin_watchdog/blob/master/CHANGELOG.md) · [反馈问题](https://github.com/listensu/astrbot_plugin_watchdog/issues)
 
-看门狗会检查 AstrBot 的 QQ（OneBot v11）、Telegram、Discord、Slack、飞书等平台是否在线。掉线时优先通过独立的平台会话发送告警，失败后可转用邮件、Webhook 等渠道。恢复时会通知你本次掉线持续了多久。
+看门狗持续检查 AstrBot 中的机器人与服务，发现掉线后通过独立通知渠道告警，并在恢复时汇报中断时长。支持 QQ（OneBot v11）、Telegram、Discord、Slack、飞书等平台。
 
-**v1.7.0 · 监控中心、守护增强与安全更新**
+## 功能一览
 
-安装主插件即可探活、告警和备份看门狗。需要管理 Docker 环境时，再按[助手安装说明](#服务与备份)接入单独的宿主机助手。已有用户升级不需要先安装助手。
+- **在线监控**：多平台、多实例探活，支持 HTTP / TCP 服务、运行趋势和掉线归因。
+- **可靠告警**：QQ 官方机器人、平台会话、邮件、Webhook 等渠道；支持备用渠道、静默、维护窗口、确认与失败补发。
+- **运行看板**：查看服务状态、模型健康、Token 用量、余额和服务器资源；筛选告警并导出 CSV。
+- **备份与守护**：主插件自带数据快照；可选宿主机助手提供 Docker 状态采集、环境备份和签名更新。
+- **快速排障**：通过 /wd_probe、/wd_check 和 /wd_test 检查探活、配置与通知。
 
-## ✨ 功能
+## 安装
 
-- **探活**：优先读取平台状态，未知时回退到 HTTP 或近期消息，明确离线时停止回退；除 OneBot（`get_status`）外，内置 Telegram / Discord / Slack / Satori / KOOK / 飞书 / 钉钉 / Misskey 八种适配器专用检测器（调各平台客户端接口确认在线并取机器人账号），其它适配器自动回落 `get_status` 或消息心跳；可选账号登录态（`check_login_info`，OneBot）与群活跃度（`watch_groups`）检查；连续失败 3 次判掉线，连续成功 2 次判恢复。
-- **多目标**：`watch_targets` 可同时监控多个平台实例，各自独立状态机、告警与统计；`service_targets` 可顺带监控 HTTP / TCP 服务（`名称=http://...` 或 `名称=tcp://...`）。
-- **告警渠道**：平台会话（`qq_official` / `webchat`，推荐首选）、邮件（SMTP）、Webhook，以及企业微信、钉钉、Bark、Server酱、Telegram 五个独立推送渠道；支持按序降级、并行广播、单渠道重试与连续失败熔断；全部失败时告警落盘补发（含 `/wd_resend`）。看板「通知渠道」面板显示各渠道启用 / 配置状态、熔断与最近测试结果（持久化到 `state.json`，重启后保留），并支持单渠道一键测试。
-- **Webhook 预设**：`generic` / `wecom` / `dingtalk` / `feishu` / `bark` / `pushplus` / `serverchan` / `discord` / `slack` / `telegram` / `gotify` / `ntfy`，群机器人填 `webhook_secret` 自动加签；支持 `webhook_template` 自定义 JSON 请求体模板与 `webhook_sign_enable` HMAC-SHA256 签名（`X-Watchdog-Timestamp` / `X-Watchdog-Signature`）。这五个常用推送渠道同时提供独立配置项（见下方「更多推送渠道」），不必再绕 Webhook 配置。
-- **告警体验**：冷却与静默时段、计划维护窗口（`maintenance_windows`，窗口内暂停全部告警含紧急）、持续离线提醒（`repeat_alert_interval`）、抖动抑制（`flap_window` / `flap_hits`）、多目标聚合、ACK 确认（`/wd_ack`）与单级/多级升级链（`escalate_after` / `escalate_stages`）、每日定时摘要与每周周报（`weekly_summary_*`）、告警按钮（QQ 官方平台私聊/群消息）。
-- **群事件**：`check_group_events` 检测被移出群、群解散、被禁言及恢复。
-- **运维工具**：`/wd_sys` `/wd_usage` `/wd_balance` `/wd_probe` `/wd_list` `/wd_history` `/wd_stats` `/wd_report` `/wd_check` `/wd_diag` `/wd_export` 及 Prometheus `/metrics`。
-- **服务器状态**：状态看板顶部以 4 列卡片（共 8 张，窄屏自动降为 2 列 / 1 列）展示主机 CPU 使用率、系统负载（1 / 5 / 15 分钟，进度条按每核负载折算）、内存、交换分区（Swap）、磁盘（数据分区）使用率与进度条，以及主进程（AstrBot 主进程）内存 / CPU / 线程 / 运行时长、网络实时收发速率与累计流量、主机运行时长；负载均值仅 Linux / macOS 提供（Windows 显示「仅 Linux / macOS 提供」）；`/metrics` 同步输出系统与进程指标（`astrbot_watchdog_system_*`、`astrbot_watchdog_process_*`、`astrbot_watchdog_net_*`）。聊天里可发 `/wd_sys`（`/看门狗系统`）随时查看主机 CPU / 内存 / 磁盘、主进程占用、网络速率与插件数据目录大小。
-- **运行趋势** 支持最近 1 小时（最多 360 个采样点）、24 小时（分钟峰值）、7 天（5 分钟峰值）和 30 天（半小时峰值）。统计从实际开始采样时累计，另显示近 7 天可用率。
-- **模型余额**：读取 AstrBot 已配置的对话模型提供商并查询账户余额——内置 DeepSeek / 小米 MiMo / Moonshot / SiliconFlow / OpenRouter（按预设名或 API 域名自动识别）；其他厂商用 `balance_custom` 自定义 `名称=URL[|金额路径[|币种[|Token]]]`，Token 省略时自动匹配已配置提供商的密钥。看板新增「模型余额」卡片与「刷新余额」按钮，聊天可发 `/wd_balance`；`balance_alert_threshold` 可在余额不足时经现有渠道告警。
-- **Token 用量与定时推送**：读取 AstrBot 的模型请求账本（`chat_usage`：`chat_request_stats` 与历史 `provider_stats`），看板新增「Token 用量」面板与「刷新用量」按钮，展示今日 / 昨日 / 近 7 天的总 tokens、调用次数、未缓存 / 缓存输入与输出，以及按模型 / 会话 / 插件的明细；聊天发 `/wd_usage [today|yesterday|7d]`（中文 `/词元用量`）。可设每日 / 每周定时推送（默认关闭），把昨日 + 近 7 天汇总与模型 Top 3 经现有告警渠道发送。
-- **断网归因**：检测到掉线时探测本机外网连通性（`connectivity_check_*`），区分「被监控端/适配器异常」与「本机断网」，写入告警正文「原因判定」、模板 `{cause}`、聚合告警与看板目标标签；每个离线周期只探测一次。
-- **WebUI**：扁平配置表单（渠道开关条件显示、授权码掩码、中英文案）；内置「状态看板」插件视图（深色蓝色主题），可查看目标/事件并执行探测、确认、静默等操作，另有同风格「设置」页可直接改配置、保存即生效；设置页支持一键导出全部设置为 JSON（**不含任何密钥**）与导入设置（密钥字段留空保持原值，非法 / 不支持的项跳过并提示）。
+需要 **AstrBot 4.30.0+**。
 
-> 第一次用：装好后确认 `watch_target`（默认 `aiocqhttp` 即可，多实例建议用 `/wd_probe` 核对实例 ID），在 WebUI 打开一个告警渠道填好参数，用 `/wd_test email` 等验证送达，再 `/wd_status` 看状态即可。其余阈值都有默认值。
+1. 在 [Releases](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest) 下载 Assets 中的 astrbot_plugin_qq_watchdog.zip。不要下载 Source code。
+2. 在 AstrBot WebUI → 插件管理上传 ZIP，安装或更新后重载插件。
+3. 打开看门狗看板，确认监控目标并配置至少一个通知渠道；运行 /wd_probe 和 /wd_test 验证。
 
-## 📦 安装
+主插件安装后即可使用探活、告警、看板和插件数据快照。宿主机助手是可选组件，只有需要查看或备份 Docker 宿主机环境时才安装；它与主插件分开更新。
 
-需要 **AstrBot 4.30.0+**。插件使用 AstrBot 环境中的 `httpx` 和 Python 标准库，无需单独安装邮件依赖。
+## 从旧版升级
 
-1. 在 [Releases](https://github.com/listensu/astrbot_plugin_watchdog/releases/latest) 的 **Assets** 下载 `astrbot_plugin_qq_watchdog.zip`。请跳过 GitHub 自动生成的 Source code 压缩包。
-2. 在 AstrBot WebUI → 插件管理上传安装包，然后重载插件。手动安装时，确认 `metadata.yaml` 位于 `data/plugins/astrbot_plugin_qq_watchdog/` 下。
-3. 用 `/wd_probe` 核对目标实例和在线状态，配置通知渠道后用 `/wd_test` 发送测试通知。
+- **v1.5.0 / v1.5.1 → v1.7.0**：可直接升级，不需要中间版本。正常情况下会保留插件数据和设置；建议升级前备份。
+- **v1.4.7 → v1.7.0**：可直接升级。完成后检查「补发队列」；缺少渠道记录的旧升级告警会暂停补发。
+- **早于 v1.0**：旧版嵌套 channels 配置不能自动对应新版扁平配置。先记下通知渠道参数，升级后重新填写。
+- **宿主机助手**：单独更新，不会随主插件升级而自动安装或替换。在线更新要求助手 v1.6.2+；更早版本按 Release 附件中的同版本 ZIP 与 .zip.sig 手动更新。
 
-### 从旧版升级
+## 文档
 
-官方 v1.5.1 用户可以直接安装 v1.7.0，不需要先逐个安装中间版本，也不需要安装宿主机助手才能使用主插件。先备份插件数据和服务器配置，再从本页的 **Releases → Assets** 下载 `astrbot_plugin_qq_watchdog.zip`，在 AstrBot WebUI 的「插件管理」上传并更新，最后重载插件。不要下载 GitHub 自动生成的 Source code 压缩包。
+下面展开可查看详细配置、指令、Docker 网络、通知渠道、备份策略、宿主机助手和故障排查说明。
 
-v1.5.0 及之后版本的插件状态文件会由新版继续读取。升级后打开「服务与备份」检查助手连接和备份计划，再用 `/wd_probe`、`/wd_test` 验证探活与通知。v1.4.7 用户升级后请检查「补发队列」；缺少渠道记录的旧升级告警会暂停补发。v1.0 之前的旧嵌套 `channels` 配置不兼容扁平配置，请在升级前记录并重新填写通知渠道。
-
-宿主机助手是可选组件，和主插件分开更新。已安装助手 v1.6.2 或更高版本时，可在「服务与备份」确认在线更新；也可以在宿主机执行 `sudo wd-host fetch`，随后回看板确认安装。更早的助手先按下文「如何更新助手脚本」手动升级。
-
+<details>
+<summary>展开完整使用与运维指南</summary>
 ## 🛠️ 快速配置
 
 WebUI → 插件管理 → 看门狗 → 插件配置，常用项如下（完整项与说明见配置表单，所有项均有默认值）。也可在状态看板顶部切到「设置」页修改，保存后立即生效，无需重载插件。
@@ -516,6 +509,8 @@ CI 见 `.github/workflows/ci.yml`：ruff、全模块 mypy、看板脚本 `node -
 - 错过的报表按原计划日期补发。看板支持中英文切换和可选的 NapCat 进程采样。
 
 [所有版本的更新记录](https://github.com/listensu/astrbot_plugin_watchdog/blob/master/CHANGELOG.md) · [安装包及校验值](https://github.com/listensu/astrbot_plugin_watchdog/releases)
+
+</details>
 
 ## 📮 问题反馈
 
