@@ -26,7 +26,7 @@ except Exception:  # noqa: BLE001 - 任何导入异常都视为不可用
 # 负载均值仅 Linux / macOS 提供（Windows 无 os.getloadavg）。
 _LOAD_AVG_PLATFORMS = ("Linux", "Darwin")
 # 看板趋势图保留的最近采样点数（按 30s 探活周期约 2 小时）。
-HISTORY_MAX_POINTS = 240
+HISTORY_MAX_POINTS = 360
 # 趋势历史落盘文件（位于插件数据目录，重启 AstrBot 后仍能接上趋势图）。
 HISTORY_FILENAME = "trend_history.json"
 # 落盘节流间隔（秒）：太频繁写盘没有意义，异常退出最多丢最近 1 分钟内的点。
@@ -88,6 +88,30 @@ class SystemSampler:
         self._history_path = Path(data_path) / HISTORY_FILENAME
         self._history_dirty = False
         self._history_saved_at = 0.0
+        self._long_path = Path(data_path) / "trend_peaks.json"
+        self._peaks: dict[int, deque[list[float]]] = {
+            60: deque(maxlen=1441),
+            300: deque(maxlen=2017),
+            1800: deque(maxlen=1441),
+        }
+        try:
+            saved = json.loads(self._long_path.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                for interval, buf in self._peaks.items():
+                    rows = saved.get(str(interval), [])
+                    if isinstance(rows, list):
+                        for row in rows:
+                            if (
+                                isinstance(row, list)
+                                and len(row) == 3
+                                and all(
+                                    type(n) in (int, float) and 0 <= n < 1e11
+                                    for n in row
+                                )
+                            ):
+                                buf.append(row)
+        except (OSError, ValueError):
+            pass
         self._load_history()
         if psutil is not None:
             self.prime()
@@ -140,6 +164,15 @@ class SystemSampler:
                 encoding="utf-8",
             )
             tmp.replace(self._history_path)
+            rolled = self._long_path.with_suffix(".tmp")
+            rolled.write_text(
+                json.dumps(
+                    {i: list(buf) for i, buf in self._peaks.items()},
+                    separators=(",", ":"),
+                ),
+                encoding="utf-8",
+            )
+            rolled.replace(self._long_path)
             self._history_dirty = False
             self._history_saved_at = now
         except OSError:
@@ -159,7 +192,8 @@ class SystemSampler:
             return
         try:
             psutil.cpu_percent(interval=None)
-            psutil.Process().cpu_percent(interval=None)
+            self._cpu_proc = psutil.Process()
+            self._cpu_proc.cpu_percent(interval=None)
             self._primed = True
         except Exception:  # noqa: BLE001 - 预热失败不致命，后续采样照常尝试
             self._primed = False
@@ -222,8 +256,25 @@ class SystemSampler:
                 "net_recv_rate_bps": net.get("recv_rate_bps"),
             }
         )
+        row = self._history[-1]
+        for period, points in self._peaks.items():
+            t = int(row["ts"] // period) * period
+            if points and t == points[-1][0]:
+                points[-1][1] = max(points[-1][1], row["cpu"])
+                points[-1][2] = max(points[-1][2], row["memory"])
+            elif not points or t > points[-1][0]:
+                points.append([t, row["cpu"], row["memory"]])
         self._history_dirty = True
         self._persist_history()
+
+    def peaks(self, days: int) -> list[dict[str, float]]:
+        step = {1: 60, 7: 300, 30: 1800}[days]
+        cutoff = time.time() - days * 86400
+        return [
+            dict(ts=t, cpu=cpu, memory=mem)
+            for t, cpu, mem in self._peaks[step]
+            if t + step > cutoff
+        ]
 
     def sample_history(self) -> dict[str, Any]:
         """采集一次并记入趋势历史（返回本次快照，异常时降级）。"""
@@ -296,7 +347,7 @@ class SystemSampler:
         }
 
     def _process_section(self, now: float) -> dict[str, Any]:
-        proc = psutil.Process()
+        proc = getattr(self, "_cpu_proc", None) or psutil.Process()
         try:
             raw_cpu = float(proc.cpu_percent(interval=None))
         except Exception:  # noqa: BLE001

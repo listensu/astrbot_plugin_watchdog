@@ -249,13 +249,13 @@ def test_system_history_load_handles_corrupt_and_caps(tmp_path) -> None:
     history_file.write_text(json.dumps([1, "x", {"ts": "bad"}]), encoding="utf-8")
     assert SystemSampler(tmp_path).history() == []
 
-    points: list[Any] = [{"ts": float(i), "cpu": i} for i in range(250)]
+    points: list[Any] = [{"ts": float(i), "cpu": i} for i in range(370)]
     points.extend([{"ts": 999.0, "cpu": "bad"}, "junk"])
     history_file.write_text(json.dumps(points), encoding="utf-8")
     hist = SystemSampler(tmp_path).history()
-    assert len(hist) == 240
+    assert len(hist) == 360
     assert hist[0]["ts"] == 11.0
-    assert hist[-2]["ts"] == 249.0
+    assert hist[-2]["ts"] == 369.0
     assert hist[-1]["ts"] == 999.0
     assert hist[-1]["cpu"] == 0.0
     assert hist[-1]["net_sent_rate_bps"] is None

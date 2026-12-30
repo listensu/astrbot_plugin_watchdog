@@ -26,6 +26,24 @@ from datetime import datetime, timedelta
 from typing import Any
 
 
+def _split_offline(days: dict[str, Any], start: float, stop: float) -> None:
+    """Prorate a single outage across local calendar days, including DST."""
+    from .utils import STATS_DAY_RETENTION_DAYS
+
+    start = max(start, stop - (STATS_DAY_RETENTION_DAYS + 2) * 86400)
+    while start < stop:
+        date = datetime.fromtimestamp(start).date()
+        boundary = datetime.combine(
+            date + timedelta(days=1), datetime.min.time()
+        ).timestamp()
+        end = min(stop, boundary)
+        if end <= start:
+            break
+        row = days.setdefault(_day_key(start), _empty_day())
+        row["offline_seconds"] = float(row.get("offline_seconds", 0)) + end - start
+        start = end
+
+
 class WatchMixin:
     """WatchMixin：只承载方法，不定义 __init__；由 main.QQWatchdogPlugin 多继承。"""
 
@@ -300,6 +318,22 @@ class WatchMixin:
                 sm.snapshot.last_alert_ts = time.time()
                 sm.snapshot.alert_count += 1
                 self._persist_target_state(target, sm)
+        from .center import incident
+
+        if (
+            new_outage
+            or transition.event == "recover"
+            or any(x[0] in ("repeat", "escalate") for x in actions)
+        ):
+            incident(
+                self,
+                "probe:" + target,
+                target + " 离线",
+                "urgent",
+                transition.event != "recover",
+                now,
+                repeat=not new_outage,
+            )
         return actions
 
     async def _dispatch_cycle_actions(
@@ -380,9 +414,7 @@ class WatchMixin:
                 duration = max(0.0, now - start_ts)
                 if duration > 0:
                     day = days.setdefault(_day_key(start_ts), _empty_day())
-                    day["offline_seconds"] = (
-                        float(day.get("offline_seconds", 0.0)) + duration
-                    )
+                    _split_offline(days, start_ts, now)
                     day["max_offline_seconds"] = max(
                         float(day.get("max_offline_seconds", 0.0)), duration
                     )
@@ -411,6 +443,16 @@ class WatchMixin:
             if isinstance(buckets, dict)
             else None
         )
+        current = target or self._primary_target
+        machine = (
+            self.sm if current == self._primary_target else self._extra_sms.get(current)
+        )
+        since = (
+            float(machine.snapshot.offline_since or 0) if machine is not None else 0.0
+        )
+        if since > 0 and isinstance(bucket, dict):
+            # store returns a copy, so active outages are never persisted twice.
+            _split_offline(bucket.setdefault("days", {}), since, time.time())
         if isinstance(bucket, dict):
             return bucket
         if isinstance(stats.get("days"), dict):
@@ -696,12 +738,65 @@ class WatchMixin:
         if sample and sample["ts"] == state.get("ts") and not state.get("stale"):
             return
         allow = not (self._maintenance_active(now) or self._quiet_now(now))
-        events = evaluate(state, sample, limits, stamp, allow, containers)
+        prior = state.get("containers", {}).copy()
+        kinds: dict[str, str] = {}
+        events = evaluate(state, sample, limits, stamp, allow, containers, kinds)
         self.store.set_meta(meta)
+        from .center import sync_health, incident
+
+        for name, current in state.get("containers", {}).items():
+            before = prior.get(name)
+            if (
+                before
+                and current.get("running")
+                and before.get("running")
+                and (
+                    current.get("started") != before.get("started")
+                    or current.get("restarts", 0) > before.get("restarts", 0)
+                )
+            ):
+                key = "restart:" + name
+                incident(
+                    self,
+                    key,
+                    name + " 容器重启",
+                    "normal",
+                    True,
+                    stamp,
+                    count=max(
+                        1, current.get("restarts", 0) - before.get("restarts", 0)
+                    ),
+                )
+                incident(self, key, "", "normal", False, stamp)
+
+        sync_health(self, state, stamp)
         if events:
-            await self._send_rendered(
-                "health", "看门狗 · 服务器健康提醒", "\n".join(events), "server"
-            )
+            from .center import channels_for
+
+            batches: dict[tuple[str, ...], list[str]] = {}
+            for message in events:
+                channels = tuple(
+                    channels_for(self, kinds.get(message, "resource")) or []
+                )
+                batches.setdefault(channels, []).append(message)
+            for channels, lines in batches.items():
+                await self._send_rendered(
+                    "health",
+                    "看门狗 · 服务器健康提醒",
+                    "\n".join(lines),
+                    "server",
+                    channels=list(channels),
+                )
+
+    async def _assistant_tick(self, now: datetime | None = None) -> None:
+        from .assistant import tick
+
+        await tick(self)
+
+    async def _model_tick(self, now: datetime | None = None) -> None:
+        from .center import model_tick
+
+        await model_tick(self)
 
     async def _maybe_scheduled_reports(self, now: datetime | None = None) -> None:
         """发送到点的每日摘要 / 周报（单类异常不影响另一类）。"""
@@ -710,6 +805,8 @@ class WatchMixin:
             ("周报", self._maybe_weekly_summary),
             ("用量推送", self._maybe_usage_push),
             ("服务器健康", self._check_server_health),
+            ("服务与备份", self._assistant_tick),
+            ("模型健康", self._model_tick),
         )
         for label, fn in jobs:
             try:

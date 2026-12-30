@@ -703,10 +703,37 @@
     }
   }
 
+  let trendPeriod="0",trendLoadedAt=0,trendCache=[],trendBusy=false;
+  async function drawTrend() {
+    const period=trendPeriod;
+    $("trendExplanation").textContent=period==="0"?tr("实时采样","Recent samples"):tr("区间峰值 · ","Interval peaks · ")+({"1":"1 min","7":"5 min","30":"30 min"})[period];
+    if(period==="0") {
+      renderSystemTrend((state.data?.trend?.system||[]).filter(p=>p.ts>=(state.data.now||Date.now()/1000)-3600));
+      return;
+    }
+    if(!trendBusy && Date.now()-trendLoadedAt>60000){
+      trendBusy=true;
+      try{
+        const res=await getBridge().apiPost("dashboard",{action:"assistant",operation:"trend",value:period});
+        if(trendPeriod===period && res?.ok){trendCache=res.points;trendLoadedAt=Date.now();}
+      }catch(e){showToast(tr("趋势读取失败","Could not load history"),"error");}
+      finally {trendBusy=false;}
+      if(trendPeriod!==period){drawTrend();return;}
+    }
+    renderSystemTrend(trendCache);
+  }
+  $("trendRanges").addEventListener("click",e=>{
+    const b=e.target.closest("[data-period]");
+    if(!b || trendPeriod===b.dataset.period)return;
+    trendPeriod=b.dataset.period;trendLoadedAt=0;trendCache=[];
+    $("trendRanges").querySelectorAll("button").forEach(x=>x.className="btn "+(x===b?"btn-primary":"btn-ghost"));
+    drawTrend();
+  });
   function trendClock(ts) {
     const date = new Date(Number(ts) * 1000);
     if (Number.isNaN(date.getTime())) return "—";
     const pad = (n) => String(n).padStart(2, "0");
+    if(trendPeriod!=="0")return fmtEventTime(ts).slice(0,-3);
     return pad(date.getHours()) + ":" + pad(date.getMinutes());
   }
 
@@ -789,7 +816,7 @@
 
   function renderTrend(d) {
     const trend = d && d.trend && typeof d.trend === "object" ? d.trend : {};
-    renderSystemTrend(trend.system);
+    drawTrend();
     renderAvailabilityTrend(trend.availability);
   }
 
@@ -907,7 +934,15 @@
     if (subTitle) {
       subTitle.textContent = settingsState.view === "settings" ? T("· 插件设置") : T("· 状态看板");
     }
+    $("centerTab").textContent=tr("监控中心","Monitoring");
+    if(settingsState.view==="center"){
+      if(subTitle)subTitle.textContent=tr("· 监控中心","· Monitoring");
+      if(centerData&&changed)drawCenter(centerData);
+    }
+    $("opsTab").textContent=tr("服务与备份","Services & backups");
+    if(settingsState.view==="ops" && subTitle)subTitle.textContent=tr("· 服务与备份","· Services & backups");
     if (!changed) return;
+    if(settingsState.view==="ops" && opsLast)opsDraw(opsLast);
     if (state.loaded && state.data) render(state.data);
     if (settingsState.loaded) {
       renderSettings();
@@ -1486,25 +1521,202 @@
   function renderSettingField(key) {
     const meta = (settingsState.schema || {})[key];
     if (!meta) return "";
+    const help=meta.hint?'<div class="setting-hint">'+esc(meta.hint)+'</div>':"";
     return '<div class="setting-row" data-setting-row="' + esc(key) + '">' +
       '<div class="setting-info"><div class="setting-label">' + esc(meta.description || key) + "</div>" +
-      (meta.hint ? '<div class="setting-hint">' + esc(meta.hint) + "</div>" : "") + "</div>" +
+      (meta.hint?.length>75?'<details class="field-help"><summary>'+tr("查看说明","Details")+'</summary>'+help+'</details>':help) + "</div>" +
       '<div class="setting-control">' + renderSettingControl(key, meta, settingsState.config[key]) + "</div></div>";
   }
 
-  function renderSettings() {
-    const groups = settingsGroups();
-    const html = groups.map((group) => (
-      '<details class="settings-section"' + (group.open ? " open" : "") + ">" +
-      '<summary><div><div class="settings-section-title">' + esc(group.title) + "</div>" +
-      '<div class="settings-section-desc">' + esc(group.desc || "") + "</div></div>" +
-      '<svg class="settings-section-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>' +
-      '<div class="settings-section-body">' + group.keys.map(renderSettingField).join("") + "</div></details>"
-    )).join("");
-    $("settingsContent").innerHTML = html || T('<section class="panel" style="margin-top:16px"><div class="empty">暂无可配置项</div></section>');
+  let currentSection="basic", searchText="", prefs={}, savedPrefs={}, prefChannels=[], modelLabels={}, prefLoaded=false, hostReady=false, prefPending=false;
+  const prefTitles=()=>({
+    models:tr("模型监控","Model monitoring"),incidents:tr("告警中心","Incidents"),
+    guard:tr("宿主机守护","Host watchdog"),updates:tr("更新管理","Updates")
+  });
+  const hostKeys=["heartbeat_sec","restart_minutes","restart_count","recover","mail","recipient","auto_check","check_hours","update_notice"];
+  const basicKeys=["enabled","watch_target","probe_interval","offline_threshold","online_threshold","quiet_hours"];
+  function organizedGroups(){
+    const source=settingsGroups(),all=source.flatMap(g=>g.keys);
+    const split=[
+      {id:"basic",title:tr("常用设置","Essentials"),desc:tr("设置主要监控目标、检查频率与静默时段。","Choose the primary target, probe frequency and quiet hours."),keys:basicKeys},
+      {id:"machine",title:tr("服务器资源","Server resources"),keys:["napcat_process","container_monitor_enable","health_cpu_threshold","health_memory_threshold","health_disk_threshold"]},
+      {id:"reports",title:tr("定时报告","Reports"),keys:["report_catchup_hours","daily_summary_enable","daily_summary_time","health_daily_enable","weekly_summary_enable","weekly_summary_weekday","weekly_summary_time"]}
+    ];
+    const taken=new Set(split.flatMap(g=>g.keys));
+    const native=source.map(g=>({...g,keys:g.keys.filter(k=>!taken.has(k))}));
+    const [basic,machine,reports]=split.map(g=>({...g,keys:g.keys.filter(k=>all.includes(k))}));
+    const extra=Object.entries(prefTitles()).map(([id,title])=>({id,title,pref:true}));
+    const groups=[basic,...native,machine,reports,...extra].filter(g=>g.pref||g.keys.length);
+    const order=["basic","channels","models","incidents","guard","updates","monitor","machine","policy","reports","usage","balance","templates","other"];
+    return order.map(id=>groups.find(g=>g.id===id)).filter(Boolean);
+  }
+  function filterSettings(){
+    const term=searchText.trim().toLowerCase();
+    let count=0;
+    document.querySelectorAll("#viewSettings [data-panel]").forEach(section=>{
+      const active=section.dataset.panel===currentSection;
+      if(term&&section.querySelector(".price-details")&&section.querySelector(".price-details").textContent.toLowerCase().includes(term))section.querySelector(".price-details").open=true;
+      const matchTitle=section.querySelector("h3").textContent.toLowerCase().includes(term);
+      let any=false;
+      section.querySelectorAll(".setting-row").forEach(row=>{
+        const text=(row.querySelector(".setting-info")?.textContent||"")+" "+(row.dataset.settingRow||row.dataset.option||"");
+        row.hidden=!!term&&!matchTitle&&!text.toLowerCase().includes(term);
+        if(!row.hidden&&!row.classList.contains("is-hidden"))any=true;
+      });
+      section.hidden=term?!any:!active;
+      if(!section.hidden)count++;
+    });
+    $("settingsEmpty").hidden=!!count;
+    $("settingsEmpty").textContent=tr("没有匹配项。部分设置需先开启对应功能或渠道。","No matches. Some fields require an enabled feature or channel.");
+    $("settingsMenu").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(!term&&currentSection===b.dataset.section)));
+    $("settingsPicker").value=currentSection;
+  }
+  function selectSection(id){
+    currentSection=id;
+    $("settingsSearch").value=searchText="";
+    filterSettings();
+  }
+  $("settingsMenu").addEventListener("click",e=>{const b=e.target.closest("[data-section]");if(b)selectSection(b.dataset.section);});
+  $("settingsPicker").onchange=e=>selectSection(e.target.value);
+  $("settingsSearch").oninput=e=>{searchText=e.target.value;filterSettings();};
+  function renderSettings(){
+    const groups=organizedGroups();
+    const search=tr("搜索设置或关键词","Search settings");
+    $("settingsSearch").placeholder=search;
+    $("settingsSearch").setAttribute("aria-label",search);
+    $("settingsPicker").setAttribute("aria-label",T("插件设置"));
+    $("settingsMenu").innerHTML=groups.map((g,i)=>(i===0||i===2||i===6?'<small>'+[tr("开始使用","Start"),tr("监控管理","Monitoring"),tr("更多选项","More")][i===0?0:i===2?1:2]+'</small>':"")+
+      '<button type="button" data-section="'+g.id+'">'+esc(g.title)+'</button>').join("");
+    $("settingsPicker").innerHTML=groups.map(g=>'<option value="'+g.id+'">'+esc(g.title)+'</option>').join("");
+    $("settingsContent").innerHTML=groups.filter(g=>!g.pref).map(g=>'<section class="settings-section" data-panel="'+g.id+'"><header><h3>'+esc(g.title)+'</h3>'+
+      (g.desc?'<p>'+esc(g.desc)+'</p>':"")+'</header><div class="settings-section-body">'+g.keys.map(renderSettingField).join("")+'</div></section>').join("");
+    renderPrefs();
     updateFieldVisibility();
   }
-
+  function renderPrefs(){
+    const val=k=>prefs[k];
+    const row=(k,title,control,hint="")=>'<div class="setting-row" data-option="'+k+'"><div class="setting-info"><div class="setting-label">'+esc(title)+'</div>'+(hint?'<div class="setting-hint">'+esc(hint)+'</div>':"")+'</div><div class="setting-control">'+control+'</div></div>';
+    const toggle=(k,title,hint="")=>row(k,title,'<label class="switch"><input type="checkbox" data-pref="'+k+'" aria-label="'+esc(title)+'" '+(val(k)?"checked":"")+'><span class="switch-track"><span class="switch-thumb"></span></span><span class="switch-state">'+(val(k)?T("已开启"):T("已关闭"))+'</span></label>',hint);
+    const num=(k,title,min,max,hint="",step=1)=>row(k,title,'<input class="pref-input" aria-label="'+esc(title)+'" data-pref="'+k+'" type="number" required min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(val(k)??"")+'">',hint);
+    const levels={normal:tr("普通","Normal"),important:tr("重要","Important"),urgent:tr("紧急","Urgent")};
+    const level=(k,title)=>row(k,title,'<select class="pref-input" aria-label="'+esc(title)+'" data-pref="'+k+'">'+Object.entries(levels).map(([v,t])=>'<option value="'+v+'" '+(v===val(k)?"selected":"")+'>'+t+'</option>').join("")+'</select>');
+    const routes=Object.entries(levels).map(([v,t])=>{
+      const k=v+"_channels";
+      return row(k,t+tr("推送渠道"," channels"),'<div class="check-group">'+prefChannels.map(c=>'<label class="check-item"><input type="checkbox" data-route="'+k+'" value="'+esc(c)+'" '+((val(k)||[]).includes(c)?"checked":"")+'><span>'+esc(channelLabel(c))+'</span></label>').join("")+'</div>',tr("留空沿用已启用的渠道","Leave empty to use the enabled channels"));
+    }).join("");
+    const priceRows=Object.entries(modelLabels).map(([k,t])=>row("prices",t,'<div class="rates">'+[tr("输入","Input"),tr("输出","Output")].map((text,i)=>'<label>'+text+'<input class="pref-input" type="number" min="0" max="10000000" step="any" data-price="'+esc(k)+'" data-side="'+i+'" value="'+esc(prefs.prices?.[k]?.[i]??"")+'"></label>').join("")+'</div>',tr("元 / 百万 Token · 两项留空取消定价","CNY per million tokens · Clear both to remove"))).join("");
+    const titles=prefTitles();
+    const panel=(id,desc,body)=>{
+      const missing=(id==="guard"||id==="updates")&&!hostReady;
+      return '<section class="settings-section" data-panel="'+id+'"><header><h3>'+titles[id]+'</h3><p>'+esc(desc)+'</p></header><div class="settings-section-body">'+
+        (!prefLoaded?'<p>'+tr("未读取到扩展设置，请重新加载。","Reload to retrieve additional settings.")+'</p>':missing?'<p>'+tr("未连接支持这些选项的宿主机助手。","Connect an assistant with settings support.")+'</p>':body)+'</div></section>';
+    };
+    $("prefsContent").innerHTML=panel("models",tr("仅分析已有请求，不额外调用模型。","Uses logged requests only."),toggle("model_on",tr("启用模型健康监控","Monitor model health"))+toggle("model_notice",tr("推送模型告警与恢复","Send incident and recovery alerts"))+
+      num("minutes",tr("检查周期（分钟）","Check interval (min)"),1,60)+num("limit",tr("连续失败次数","Consecutive failures"),2,20,tr("与监控中心同步，范围 2–20 次","Shared with Monitoring · 2–20"))+
+      num("slow",tr("响应耗时提醒（秒）","Slow response (s)"),0,3600,tr("最近一次请求达到阈值时提醒，0 关闭。不会中断请求。","Latest request duration. Zero disables. Requests are never interrupted."))+
+      num("budget",tr("每日费用预警（元）","Daily spend alert (CNY)"),0,10000000,tr("仅统计已定价模型，0 关闭。","Priced models only. Zero disables."),"any")+
+      '<details class="price-details"><summary>'+tr("模型单价","Model prices")+' · '+Object.keys(modelLabels).length+'</summary>'+(priceRows||'<p>'+tr("近 8 天暂无可定价的模型记录。","No recent models to price.")+'</p>')+'</details>')+
+      panel("incidents",tr("级别适用于新告警。专门指定的升级渠道优先。","Levels apply to new incidents. Explicit escalation channels take priority."),
+      num("merge",tr("同类告警合并窗口（分钟）","Merge window (min)"),0,1440,tr("恢复后在窗口内复发，沿用同一记录。0 表示仅合并未恢复的告警。","Reopen a matching incident within this window. Zero merges only active incidents."))+
+      num("keep",tr("保留告警记录（条）","Records to keep"),10,1000,tr("超限时优先保留未恢复记录。","Active incidents are always retained."))+
+      level("probe",tr("目标离线","Target offline"))+level("model",tr("模型异常","Model issues"))+level("resource",tr("资源异常","Resource issues"))+level("guard",tr("守护与容器异常","Watchdog and container issues"))+level("restart",tr("容器重启","Container restart"))+routes)+
+      panel("guard",tr("助手独立运行。修改收件人不会更改插件的邮件渠道。","Runs independently. This address does not change plugin email."),num("heartbeat_sec",tr("心跳超时（秒）","Heartbeat timeout (s)"),120,3600)+num("restart_minutes",tr("重启统计窗口（分钟）","Restart window (min)"),2,120)+num("restart_count",tr("重启次数阈值","Restart threshold"),2,30)+
+      toggle("recover",tr("异常退出后自动拉起 AstrBot","Start AstrBot after a crash"),tr("仅处理特定异常退出，每小时最多一次。维护前请关闭。","Only selected crash exits, at most once an hour. Disable before maintenance."))+
+      toggle("mail",tr("独立邮件通知","Independent email"),tr("需宿主机邮件服务可用。","Requires working host mail delivery."))+
+      row("recipient",tr("收件邮箱","Recipient"),'<input type="email" class="pref-input" data-pref="recipient" maxlength="180" autocomplete="off" aria-label="'+tr("收件邮箱","Recipient")+'" placeholder="'+(prefs.has_recipient?tr("已设置，留空不变","Saved, leave blank to keep"):tr("请输入邮箱","Enter email"))+'" value="'+esc(val("recipient")||"")+'">'))+
+      panel("updates",tr("检查只读取版本信息，安装始终需要手动确认。","Checks metadata only. Installation always requires confirmation."),toggle("auto_check",tr("自动检查助手更新","Check automatically"))+num("check_hours",tr("检查周期（小时）","Check interval (hours)"),1,168)+toggle("update_notice",tr("推送新版本提醒","Notify when available"),tr("不影响安装结果通知。","Installation results are still sent."))+
+      '<p>'+tr("在「服务与备份」可随时手动检查与安装。","Manual checks and installation are in Services & backups.")+'</p>');
+    filterSettings();
+  }
+  const samePref=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  function prefChanges(){
+    const local={}, host={};
+    for(const [k,v] of Object.entries(prefs)){
+      if(k==="has_recipient"||samePref(v,savedPrefs[k]))continue;
+      if(k==="prices"){
+        const delta={};
+        for(const [id,pair] of Object.entries(v)){
+          if(!samePref(pair,savedPrefs.prices?.[id]))delta[id]=pair.every(n=>n==="")?null:pair;
+        }
+        if(Object.keys(delta).length)local.prices=delta;
+      }else (hostKeys.includes(k)?host:local)[k]=v;
+    }
+    return {local,host};
+  }
+  function prefDirty(){return prefLoaded&&!samePref(prefs,savedPrefs);}
+  async function readPrefs(reset=false){
+    const bridge=getBridge();
+    if(prefPending||!bridge||!bridge.apiPost)return;
+    prefPending=true;
+    try{
+      const [local,remote]=await Promise.all([
+        bridge.apiPost("dashboard",{action:"center",operation:"options"}),
+        bridge.apiPost("dashboard",{action:"assistant",operation:"status"}).catch(()=>null)
+      ]);
+      if(!local?.ok||!local.options)throw Error();
+      const changes=reset?{host:{},local:{}}:prefChanges();
+      hostReady=!!remote?.host?.preferences;
+      savedPrefs={...local.options,prices:local.prices||{},...(remote?.host?.preferences||{}),recipient:""};
+      prefs={...deepCopy(savedPrefs),...changes.local,...changes.host};
+      if(changes.local.prices){
+        prefs.prices=deepCopy(savedPrefs.prices);
+        for(const [id,pair] of Object.entries(changes.local.prices))prefs.prices[id]=pair??["",""];
+      }
+      prefChannels=local.channels||[];modelLabels=local.labels||{};
+      prefLoaded=true;
+      renderPrefs();
+    }catch(e){if(!prefLoaded)renderPrefs();}
+    finally{prefPending=false;updateSaveState();}
+  }
+  $("prefsContent").addEventListener("input",e=>{
+    const el=e.target, k=el.dataset.pref;
+    if(k){
+      prefs[k]=el.type==="checkbox"?el.checked:el.type==="number"&&el.value!==""?Number(el.value):el.value;
+      if(el.type==="checkbox")el.closest("label").querySelector(".switch-state").textContent=el.checked?T("已开启"):T("已关闭");
+    }
+    if(el.dataset.route){
+      const route=el.dataset.route;
+      prefs[route]=Array.from($("prefsContent").querySelectorAll("[data-route]")).filter(x=>x.dataset.route===route&&x.checked).map(x=>x.value);
+    }
+    if(el.dataset.price){
+      const key=el.dataset.price;
+      const pair=prefs.prices[key]||["",""];
+      pair[Number(el.dataset.side)]=el.value===""?"":Number(el.value);
+      prefs.prices[key]=pair;
+    }
+    updateSaveState();
+  });
+  async function savePrefs(bridge){
+    const {local,host}=prefChanges();
+    for(const el of $("prefsContent").querySelectorAll("input")){
+      if(!el.checkValidity()){
+        el.closest("details")?.setAttribute("open","");
+        selectSection(el.closest("[data-panel]").dataset.panel);el.reportValidity();return false;
+      }
+    }
+    if(Object.values(local.prices||{}).some(pair=>pair&&pair.includes(""))){
+      selectSection("models");showToast(tr("请同时填写输入和输出单价","Enter both rates"),"error");return false;
+    }
+    if(prefs.mail&&!prefs.recipient&&!prefs.has_recipient){
+      selectSection("guard");showToast(tr("请填写独立邮件收件人","Enter a recipient"),"error");return false;
+    }
+    if(host.recover===true&&!window.confirm(tr("启用异常退出自动拉起？助手可能启动已异常退出的 AstrBot，每小时最多一次。","Allow the assistant to start a crashed AstrBot once per hour at most?")))return false;
+    if(Object.keys(local).length){
+      const r=await bridge.apiPost("dashboard",{action:"center",operation:"configure",confirm:"configure",patch:local});
+      if(!r?.ok)throw Error(tr("监控设置未保存，请检查范围和渠道","Check monitoring settings and channels"));
+      Object.assign(savedPrefs,r.options,{prices:r.prices||{}});
+      Object.assign(prefs,deepCopy(r.options),{prices:deepCopy(r.prices||{})});
+      centerData=null;
+    }
+    if(Object.keys(host).length){
+      const res=await bridge.apiPost("dashboard",{action:"assistant",operation:"configure",confirm:"configure",value:JSON.stringify(host)});
+      if(!res?.ok)throw Error(tr("宿主机设置未保存，请检查连接和邮箱后重试。","Host settings not saved. Check connection and address."));
+      Object.assign(savedPrefs,res.preferences,{recipient:""});
+      Object.assign(prefs,res.preferences,{recipient:""});
+    }
+    renderPrefs();
+    return true;
+  }
   function updateFieldVisibility() {
     const schema = settingsState.schema || {};
     const order = (Array.isArray(settingsState.config.channel_order) ? settingsState.config.channel_order : []).map(String);
@@ -1522,6 +1734,7 @@
       }
       row.classList.toggle("is-hidden", !visible);
     });
+    filterSettings();
   }
 
   function syncChannelEnableStates() {
@@ -1538,7 +1751,8 @@
     });
   }
 
-  function isSettingsDirty() {
+  function isSettingsDirty() {return prefDirty()||nativeDirty();}
+  function nativeDirty() {
     const schema = settingsState.schema || {};
     for (const key of Object.keys(schema)) {
       const meta = schema[key] || {};
@@ -1553,6 +1767,7 @@
 
   function updateSaveState() {
     const dirty = settingsState.loaded && isSettingsDirty();
+    $("viewSettings").classList.toggle("is-edited",dirty);
     document.querySelectorAll(".save-settings-btn").forEach((btn) => {
       btn.disabled = !dirty || settingsState.busy;
     });
@@ -1722,6 +1937,7 @@
       settingsState.loaded = true;
       renderSettings();
       updateSaveState();
+      await readPrefs(manual);
       if (manual) showToast(T("设置已重新加载"), "ok");
     } catch (err) {
       settingsState.loaded = false;
@@ -1760,6 +1976,13 @@
     settingsState.busy = true;
     updateSaveState();
     try {
+      if(prefDirty()){
+        if(!await savePrefs(bridge))return;
+        if(!nativeDirty()){
+          showToast(tr("设置已保存","Settings saved"),"ok");
+          return;
+        }
+      }
       const res = await bridge.apiPost("settings", { settings: collectSettingsPayload(), locale: currentLocale });
       if (res && res.ok) {
         if (res.settings && typeof res.settings === "object" && res.settings.schema) {
@@ -1780,6 +2003,7 @@
         } else {
           refresh(false);
         }
+        await readPrefs();
         const dropped = res.dropped && typeof res.dropped === "object" ? res.dropped : {};
         const droppedKeys = Object.keys(dropped);
         if (droppedKeys.length) {
@@ -1887,24 +2111,366 @@
     }
   }
 
+  let opsBusy=false, opsLast=null;
+  const opLabels = () => ({
+    status:tr("刷新状态","Refresh"),snapshot:tr("备份看门狗","Back up plugin"),check_local:tr("校验","Verify"),
+    restore_settings:tr("恢复设置","Restore settings"),local_schedule:tr("保存计划","Save schedule"),
+    backup:tr("立即备份数据","Back up data"),full:tr("完整环境备份","Full backup"),
+    verify:tr("校验最新备份","Verify latest"),schedule:tr("保存备份计划","Save plan"),
+    restart:tr("重启采集","Restart collector"),pause:tr("暂停采集","Pause collector"),
+    resume:tr("恢复采集","Resume collector"),update:tr("安装已暂存更新","Apply staged update"),
+    online_update:tr("一键安装","Install update"),remove:tr("卸载助手","Remove assistant"),check:tr("检查更新","Check updates")
+  });
+  function opsButton(key,value="",primary=false,disabled=false) {
+    return '<button type="button" class="btn '+(primary?'btn-primary':'btn-ghost')+'" data-op="'+key+'" data-val="'+esc(value)+'" '+(disabled?'disabled':'')+'>'+esc(opLabels()[key])+'</button>';
+  }
+  function opsSection(title,info,content) {
+    return '<section class="ops-card"><h3>'+esc(title)+'</h3><p>'+esc(info)+'</p>'+content+'</section>';
+  }
+  function opsRow(a,b,after="") {
+    return '<div class="ops-row"><div><b>'+esc(a)+'</b><small>'+esc(b)+'</small></div><div class="ops-buttons">'+after+'</div></div>';
+  }
+  const backupKinds=()=>({daily:tr("每日数据","Daily data"),weekly:tr("每周环境","Weekly environment"),manual:tr("手动数据","Manual data"),full:tr("手动完整","Manual full")});
+  const dayNames=()=>tr("周一 周二 周三 周四 周五 周六 周日","Mon Tue Wed Thu Fri Sat Sun").split(" ");
+  function planSummary(p,host) {
+    const at=p.times.length?p.times.join(" · "):tr("已关闭","Off");
+    if(!host)return tr("自动快照 ","Auto snapshots ")+at+tr("，保留 ",", keep ")+p.keep+tr(" 份"," copies");
+    const k=p.keep;
+    return tr("每日 ","Daily ")+at+tr("，保留 ",", keep ")+k.daily+tr(" 份。"," copies. ")+
+      p.weekdays.map(i=>dayNames()[i]).join(" / ")+tr(" 备份环境，保留 "," environment, keep ")+k.weekly+tr(" 份。手动数据 "," copies. Manual data ")+k.manual+tr(" 份，手动完整 ",", manual full ")+k.full+tr(" 份。"," copies.");
+  }
+  function slotInputs(host,times) {
+    return times.map((t,i)=>'<label>'+tr("时间 ","Time ")+(i+1)+'<input required type="time" name="'+(host?'opsTime':'opsLocalTime')+'" value="'+esc(t)+'"></label>').join("");
+  }
+  function planEditor(host,p) {
+    const num=(k,label,v)=>'<label>'+esc(label)+'<input type="number" min="1" max="90" required data-keep="'+k+'" value="'+Number(v)+'"></label>';
+    const counts=Array.from({length:host?12:13},(_,i)=>i+(host?1:0)).map(i=>'<option value="'+i+'" '+(i===p.times.length?'selected':'')+'>'+(i||tr("关闭","Off"))+'</option>').join("");
+    return '<details class="ops-plan" data-scope="'+(host?'host':'local')+'"><summary>'+tr("设置备份次数与保留份数","Schedule & retention")+'</summary>'+
+      '<label class="ops-row">'+tr("每天备份次数","Backups per day")+'<select data-frequency>'+counts+'</select></label>'+
+      '<div class="ops-fields" data-slots>'+slotInputs(host,p.times)+'</div>'+
+      (host?'<p>'+tr("每周环境备份 · 所选日期的首个备份时段执行","Environment backup on the first run of each selected day")+'</p><div class="ops-days">'+dayNames().map((d,i)=>'<label><input type="checkbox" value="'+i+'" '+(p.weekdays.includes(i)?'checked':'')+'>'+d+'</label>').join("")+'</div>':'')+
+      '<p>'+tr("保留份数（每类 1–90 份）","Copies to keep (1–90 per type)")+'</p><div class="ops-fields">'+
+      (host?Object.entries(backupKinds()).map(([k,v])=>num(k,v,p.keep[k])).join(""):num("local",tr("看门狗快照","Snapshots"),p.keep))+'</div>'+
+      '<p data-coverage></p><p>'+tr("按服务器时间执行。保存不会删除备份，同类新备份成功后才清理超额旧份。","Uses server time. Older copies are trimmed only after a new backup of that type succeeds.")+'</p>'+
+      opsButton(host?"schedule":"local_schedule","",true)+'</details>';
+  }
+  function coverage(box) {
+    const count=Number(box.querySelector("select").value);
+    const keep=box.querySelector("[data-keep]");
+    const days=Math.round(10*Number(keep.value)/count)/10;
+    box.querySelector("[data-coverage]").textContent=count&&keep.validity.valid?
+      tr("每天 ","Daily runs ")+count+tr(" 次，保留 ",", keep ")+keep.value+tr(" 份，约覆盖 ",", covering about ")+days+tr(" 天。"," days."):"";
+  }
+  function readPlan(box,host) {
+    for(const e of box.querySelectorAll("input"))if(!e.reportValidity())return;
+    const times=Array.from(box.querySelectorAll('input[type=time]'),e=>e.value).sort();
+    const keep=Object.fromEntries(Array.from(box.querySelectorAll("[data-keep]"),e=>[e.dataset.keep,Number(e.value)]));
+    const weekdays=Array.from(box.querySelectorAll("input:checked"),e=>Number(e.value));
+    if(new Set(times).size!==times.length || (host&&!weekdays.length)){
+      box.querySelector("[data-coverage]").textContent=tr("时间不能重复，环境备份至少选择一天。","Use distinct times and select at least one weekday.");
+      return;
+    }
+    return host?{times,keep,weekdays}:{times,keep:keep.local};
+  }
+  function backupList(rows,render,empty){
+    if(!rows.length)return empty;
+    return rows.slice(0,5).map(render).join("")+(rows.length>5?'<details><summary>'+tr("查看其余 ","Show remaining ")+(rows.length-5)+tr(" 份"," backups")+'</summary>'+rows.slice(5).map(render).join("")+'</details>':"");
+  }
+  function prefLink(id,label=tr("设置","Settings")){
+    return '<button type="button" class="btn btn-ghost btn-sm" data-pref-link="'+id+'">'+esc(label)+'</button>';
+  }
+  function terminalLine(h,verb){
+    const cmd=(h.terminal_cli?"sudo wd-host ":"sudo python3 -B /usr/local/lib/wd-ops/install.py ")+verb;
+    return '<div class="terminal-line"><code>'+esc(cmd)+'</code><button type="button" class="btn btn-ghost btn-sm" data-copy-terminal>'+tr("复制","Copy")+'</button></div>';
+  }
+  $("opsContent").addEventListener("click",async e=>{
+    const btn=e.target.closest("[data-copy-terminal]");
+    if(!btn)return;
+    const code=btn.previousElementSibling;
+    try{
+      await navigator.clipboard.writeText(code.textContent);
+    }catch{
+      const selection=window.getSelection();
+      const range=document.createRange();
+      range.selectNodeContents(code);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      let ok=false;
+      try{ok=document.execCommand("copy");}catch{}
+      if(!ok){showToast(tr("命令已选中，请手动复制","Command selected. Copy it manually."));return;}
+      selection.removeAllRanges();
+    }
+    btn.textContent=tr("已复制","Copied");
+    setTimeout(()=>{btn.textContent=tr("复制","Copy");},1800);
+  });
+  function updateRows(h){
+    const o=h.online, result=h.installation||{};
+    let view="";
+    if(o){
+      const words={
+        current:tr("没有更高版本","No newer version"),available:tr("发现新版","Update available"),
+        incomplete:tr("新版缺少助手包或签名，暂不能安装","Missing bundle or signature"),
+        checking:tr("正在检查 GitHub…","Checking GitHub…"),error:tr("检查失败，稍后自动重试","Check failed. Will retry."),
+        expired:tr("请重新检查更新","Check again before installing")
+      };
+      const stages={verify:tr("校验签名包","Verifying signature"),backup:tr("保存回滚副本","Saving rollback copy"),install:tr("写入文件","Writing files"),restart:tr("重启服务","Restarting services"),ready:tr("确认服务","Confirming health")};
+      const statuses={installing:tr("正在校验并安装…","Checking and installing…"),success:tr("安装成功","Installed"),rolled_back:tr("安装失败，已回滚","Rolled back"),failed:tr("安装失败，请检查助手状态","Failed. Check assistant status.")};
+      const available=o.status==="available";
+      const summary=(words[o.status]||tr("等待首次检查","Pending first check"))+
+        (o.version?" · GitHub v"+o.version:"")+(available?" · "+fmtBytes(o.size):"");
+      const release=o.version?'<a class="ops-release" target="_blank" rel="noopener noreferrer" href="https://github.com/listensu/astrbot_plugin_watchdog/releases/tag/v'+encodeURIComponent(o.version)+'">'+tr("更新日志","Release notes")+'</a>':"";
+      view+=opsRow(tr("助手在线更新","Assistant updates"),summary,
+        prefLink("updates")+release+opsButton("online_update",o.version||"",available,!available||result.status==="installing"));
+      view+='<p>'+esc((h.preferences?.auto_check===false?tr("自动检查已关闭，可手动检查。","Automatic checks off. Check manually."):tr("每 ","Every ")+Number(h.preferences?.check_hours||12)+tr(" 小时检查，确认后才安装。"," hours. Installation requires confirmation.")))+
+        (o.ts&&o.status!=="checking"?esc(tr(" 上次检查 "," Last check ")+fmtEventTime(o.ts)):"")+'</p>';
+      if(statuses[result.status]){view+=opsRow(tr("最近安装","Last installation"),"v"+result.version+" · "+statuses[result.status]+(result.stage?" · "+(stages[result.stage]||result.stage):"")+" · "+fmtEventTime(result.ts));if(result.status==="installing")setTimeout(()=>opsCall("status"),2000); }
+    }else view+='<p>'+tr("在线更新需要先将助手升级至 v1.6.2。","Online updates require assistant v1.6.2 or later.")+'</p>';
+    if(h.candidate)view+=opsRow(tr("本机暂存版本","Staged version"),"v"+h.candidate,opsButton("update",h.candidate));
+    if(h.fetch_stage)view+='<details><summary>'+tr("一条命令获取新版助手","Fetch in one command")+'</summary><p>'+tr("在宿主机任意目录执行，自动下载 GitHub 新版和签名并验签暂存。无需上传或解压。刷新本页后确认安装。","Run anywhere on the host to download, verify and stage a newer GitHub release. Refresh to confirm installation.")+'</p>'+terminalLine(h,"fetch")+'</details>';
+    const offline=h.signed_stage
+      ?'<p>'+tr("将新版助手 ZIP 和同名 .zip.sig 签名文件上传到宿主机 /root，只放一份新版。无需解压，在任意目录执行","Upload one newer assistant ZIP and its matching .zip.sig to /root on the host. No extraction needed. Run from any directory.")+'</p>'+terminalLine(h,"stage")
+      :'<p>'+tr("旧版助手请先核对来源并解压，进入新版 watchdog-host 目录执行","With older assistants, verify and extract the bundle and run in the new watchdog-host directory.")+'</p><pre>sudo python3 -B install.py stage</pre>';
+    const hd=h.health_details;
+    if(hd){
+      const containers=Object.entries(hd.containers||{}).map(([name,c])=>name+": "+(c.running?tr("运行中","running"):tr("已停止","stopped"))+" · "+Number(c.restarts||0)+tr(" 次重启"," restarts")).join(" / ");
+      const jobs=Object.entries(hd.jobs||{}).map(([name,state])=>name+": "+state).join(" / ");
+      view+=opsSection(tr("守护健康明细","Guard health details"),tr("心跳、容器和备份任务的当前观测","Current heartbeat, containers and backup jobs"),
+        opsRow(tr("采集心跳","Collector heartbeat"),hd.heartbeat_age===null?tr("暂无数据","No data"):Number(hd.heartbeat_age)+tr(" 秒前"," seconds ago"))+
+        opsRow(tr("最近备份","Latest backup"),hd.latest_backup?fmtEventTime(hd.latest_backup):tr("暂无","None"))+
+        opsRow(tr("宿主机可用空间","Host free space"),fmtBytes(hd.disk_free||0))+
+        opsRow(tr("容器状态","Containers"),containers||tr("暂无数据","No data"))+
+        opsRow(tr("任务状态","Jobs"),jobs||tr("暂无数据","No data")));
+    }
+    return view+'<details><summary>'+tr("离线更新助手","Offline update")+'</summary>'+offline+'<p>'+tr("暂存成功后刷新本页，核对版本并安装。主插件通过 AstrBot 单独更新。","Refresh to review and install the staged version. Update the plugin separately in AstrBot.")+'</p></details>';
+  }
+  function opsDraw(data) {
+    opsLast=data;
+    const h=data.host, connected=!!h, title=tr("服务与备份","Services & backups");
+    const wrap=(s)=>'<div class="ops-buttons">'+s+'</div>';
+    const input=(id,t)=>'<input type="time" name="'+id+'" aria-label="'+esc(tr("备份时间","Backup time"))+'" value="'+esc(t||"")+'">';
+    const mode=connected?tr("增强模式","Enhanced"):tr("普通模式","Standalone");
+    let content='<section class="ops-banner"><div><span class="ops-badge">'+esc(mode)+'</span><h2>'+title+'</h2><small>'+tr("看门狗","Watchdog")+' v'+esc(data.version)+' · '+(connected?tr("助手已连接","Assistant connected")+' v'+esc(h.version):tr("仅插件功能","Plugin only"))+'</small></div>'+wrap(opsButton("status")+(connected?opsButton("check"):""))+'</section>';
+    const empty='<small>'+tr("还没有备份","No snapshots yet")+'</small>';
+    const saved=backupList(data.local||[],r=>opsRow(fmtEventTime(r.ts),fmtBytes(r.size),opsButton("check_local",r.id)+opsButton("restore_settings",r.id)),empty);
+    const lp=data.plan||{times:data.schedule?[data.schedule]:[],keep:7};
+    const local=opsSection(tr("看门狗快照","Plugin snapshots"),planSummary(lp,false),wrap(opsButton("snapshot","",true))+
+      '<p>'+tr("含插件文件、非密钥设置和状态。恢复只覆盖设置，保留现有密钥。","Includes files, non-secret settings and state. Restoring changes settings only.")+'</p>'+planEditor(false,lp)+saved);
+    if(!h) {
+      const hint=data.reason==="unreachable"?tr("助手未响应，请检查服务和挂载权限。","Check the service and mount permissions."):tr("无需安装助手即可使用插件快照。增强模式需要 Docker、Linux cgroup v2、Python 3.11+ 及 systemd。","Snapshots work without the assistant. Enhanced mode needs Docker, Linux cgroup v2, Python 3.11+ and systemd.");
+      content+='<div class="ops-grid">'+local+opsSection(tr("接入宿主机助手","Connect an assistant"),hint,'<ol><li>'+tr("在宿主机解压独立助手包，进入 watchdog-host 目录。","Extract the separate bundle on the host and open watchdog-host.")+'</li><li>'+tr("将示例容器名替换为实际名称，在宿主机终端执行。","Replace the example container names, then run on the host.")+'</li></ol><pre>sudo python3 -B install.py install --astrbot astrbot --napcat napcat</pre><p>'+tr("给 AstrBot 追加只读挂载并重建容器，然后刷新状态。","Add this read-only mount, recreate AstrBot and refresh.")+'</p><pre>/run/watchdog-metrics:/run/watchdog-metrics:ro</pre>')+'</div>';
+    } else {
+      const jobs=Object.entries(h.jobs||{}).filter(([,v])=>v!=="success");
+      const jobStatus=jobs.map(([k,v])=>k+" · "+v).join(" / ");
+      const hist=(h.history||[]).slice().reverse().map(r=>opsRow(fmtEventTime(r.ts),r.event+' · '+(r.ok?tr("正常","OK"):tr("异常","Error")))).join("");
+      const kinds={daily:tr("每日","Daily"),weekly:tr("每周","Weekly"),manual:tr("手动","Manual"),full:tr("完整","Full")};
+      const items=backupList(h.backups||[],r=>opsRow(kinds[r.kind]+" · "+fmtEventTime(r.ts),fmtBytes(r.size),h.verified?.id===r.id&&h.verified?.kind===r.kind?esc(h.verified.ok?tr("校验通过","Verified"):tr("校验失败","Invalid")):""),empty);
+      const controls=opsSection(tr("宿主机助手","Host assistant"),tr("仅本机通信，插件不访问 Docker 接口。","Local connection only. The plugin has no Docker access."),
+        opsRow(tr("资源采集","Collector"),h.collector?tr("运行中","Active")+" · "+(h.age??"—")+"s":tr("已暂停","Paused"),opsButton(h.collector?"pause":"resume")+opsButton("restart"))+
+        opsRow(tr("独立邮件提醒","Independent email"),h.offline_mail?tr("已配置","Configured"):tr("未配置，仅记录独立巡检事件","Not configured. Local event log only."),prefLink("guard"))+
+        updateRows(h)+
+        '<details><summary>'+tr("卸载助手","Remove assistant")+'</summary><p>'+tr("在宿主机任意目录执行。命令仅授权，请在 10 分钟内刷新本页并确认卸载，备份会保留。","Run in any host directory. This only authorizes removal. Refresh and confirm within 10 minutes. Backups are retained.")+'</p>'+terminalLine(h,'allow-remove')+opsButton("remove","",false,!h.remove_ready)+'</details>');
+      const backups=opsSection(tr("服务器备份","Server backups"),h.keep?planSummary(h,true):tr("更新助手后可设置备份次数与保留份数。","Update the assistant for more scheduling options."),
+        '<div class="ops-total">'+esc(fmtBytes(h.total))+' <small>· '+Number(h.count)+tr(" 份 · 剩余 "," snapshots · free ")+esc(fmtBytes(h.free))+'</small></div>'+
+        (jobs.length?'<p class="ops-warn">'+esc(jobStatus)+'</p>':'')+
+        wrap(opsButton("backup","",true)+opsButton("full")+opsButton("verify","",false,!h.count))+
+        (h.keep?opsRow(tr("下次备份","Next backup"),h.backup_timer?(h.next||h.schedule):tr("已关闭","Inactive"))+planEditor(true,h):
+        opsRow(tr("每日备份时间","Daily backup time"),h.next||h.schedule,input("opsTime",h.schedule)+opsButton("schedule")))+items);
+      content+='<div class="ops-grid"><div>'+controls+opsSection(tr("最近操作","Recent events"),tr("记录请求和任务结果","Requests and job results"),hist||empty)+'</div><div>'+backups+local+'</div></div>';
+    }
+    $("opsContent").innerHTML=content;
+    $("opsContent").querySelectorAll(".ops-plan").forEach(coverage);
+  }
+  async function opsCall(key="status", value="") {
+    if(opsBusy)return;
+    const bridge=getBridge();
+    if(!bridge)return;
+    opsBusy=true;
+    $("opsHint").textContent=tr("正在读取…","Checking…");
+    async function post(k,v) {
+      const r=await bridge.apiPost("dashboard",{action:"assistant",operation:k,confirm:k,value:v,locale:currentLocale});
+      if(!r?.ok)throw Error(r?.error||"request");
+      return r;
+    }
+    try {
+      if(key!=="status" && (key!=="check"||opsLast?.host?.online))await post(key,value);
+      const data=await post("status","");
+      opsDraw(data);
+      if(key==="restore_settings"){settingsState.loaded=false;loadSettings(false);}
+      $("opsHint").textContent=key==="check"&&data.host?.online?tr("已请求检查，请查看助手在线更新。","Check requested. See Assistant updates."):
+        key==="check"?(data.host?.candidate?tr("已发现暂存版本 ","Staged ")+data.host.candidate:tr("宿主机没有已暂存的新版。","No newer staged version.")):
+        key==="check_local"?tr("快照校验通过","Snapshot verified"):
+        ["backup","verify","full","update","online_update","remove"].includes(key)?tr("任务已提交，稍后刷新查看结果。","Queued. Refresh to check the result."):tr("已刷新 ","Updated ")+new Date().toLocaleTimeString();
+    } catch(e){
+      const errors={refresh:tr("版本已变化，请重新检查","Version changed. Check again."),space:tr("磁盘空间不足","Low disk space"),busy:tr("已有备份任务，请稍后再试","Backup busy"),cooldown:tr("操作频繁，请稍后再试","Please wait before retrying"),denied:tr("需要登录管理面板","Sign into the admin UI"),local:tr("快照不可用或校验失败","Snapshot unavailable or invalid"),locked:tr("需宿主机授权","Host approval required")};
+      $("opsHint").textContent=errors[e.message]||tr("操作失败，请检查助手连接和时间设置。","Check the connection and time settings.");
+    } finally {opsBusy=false;}
+  }
+  $("opsContent").addEventListener("input",e=>{
+    e.target.dataset.dirty="1";
+    const box=e.target.closest(".ops-plan");
+    if(!box)return;
+    if(e.target.matches("[data-frequency]")){
+      const slots=box.querySelector("[data-slots]");
+      const times=Array.from(slots.querySelectorAll("input"),el=>el.value);
+      const n=Number(e.target.value);
+      const start=(times[0]||"04:00").split(":").map(Number);
+      while(times.length<n){
+        let m=(start[0]*60+start[1]+Math.floor(1440*times.length/n))%1440;
+        const fmt=()=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+        while(times.includes(fmt()))m=(m+1)%1440;
+        times.push(fmt());
+      }
+      slots.innerHTML=slotInputs(box.dataset.scope==="host",times.slice(0,n));
+    }
+    coverage(box);
+  });
+  $("opsContent").addEventListener("click",e=>{
+    const btn=e.target.closest("[data-op]");
+    if(!btn||opsBusy)return;
+    const key=btn.dataset.op;
+    let value=btn.dataset.val||"";
+    let summary="";
+    const box=btn.closest(".ops-plan");
+    if(box){
+      const host=key==="schedule",p=readPlan(box,host);
+      if(!p)return;
+      summary=planSummary(p,host);
+      value=JSON.stringify(p);
+    }else if(key==="schedule")value=$("opsContent").querySelector('input[name="opsTime"]').value;
+    else if(key==="restore_check")value=$("opsContent").querySelector('#opsRestoreId')?.value||"";
+    if(["status","check","check_local"].includes(key)){opsCall(key,value);return;}
+    const dlg=$("opsConfirm");
+    $("opsQuestion").textContent=tr("确认操作","Confirm action")+" · "+opLabels()[key]+" "+(summary||value);
+    $("opsNote").textContent=key==="online_update"?tr("确认后将从 GitHub 下载指定版本，验证签名，备份旧版并重启助手。主插件与备份计划保持不变。","Download this version from GitHub, verify its signature, back up the current version and restart the assistant. The plugin and schedule stay unchanged."):box?tr("保存不删除现有备份。下次同类备份成功后，超出保留份数的旧备份将被删除。","Old copies beyond the limit are deleted after the next successful backup of that type."):key==="restore_settings"?tr("将先保存当前快照，再恢复所选设置。未保存的修改会丢失。","Save a snapshot first and restore settings. Unsaved edits will be lost."):tr("此操作会改变服务状态或写入备份、设置。","This can change service state, settings or backups.");
+    $("opsCancel").textContent=tr("取消","Cancel");
+    $("opsOK").textContent=tr("确认","Confirm");
+    $("opsOK").onclick=()=>{dlg.close();opsCall(key,value);};
+    dlg.showModal();
+  });
+  $("opsCancel").onclick=()=>$("opsConfirm").close();
+
+  let centerData=null, centerBusy=false, centerFilter="all", centerMax=12, centerDay="";
+  function centerBtn(op,label,primary=false){
+    return '<button type="button" class="btn '+(primary?'btn-primary':'btn-ghost')+'" data-center="'+op+'">'+esc(label)+'</button>';
+  }
+  function incidentCard(r){
+    const severity={normal:tr("普通","Normal"),important:tr("重要","Important"),urgent:tr("紧急","Urgent")};
+    const status=r.end?tr("已恢复","Resolved"):r.ack?tr("已确认","Acknowledged"):tr("待确认","Open");
+    const duration=Math.max(0,Math.round((r.end||Date.now()/1000)-r.start));
+    const span=duration<60?duration+" s":duration<3600?Math.floor(duration/60)+" min":(duration/3600).toFixed(1)+" h";
+    const line=(a,b)=>'<small>'+esc(a)+' · '+esc(b)+'</small>';
+    return '<article class="center-entry" data-record="'+esc(r.id)+'"><div class="ops-buttons"><span class="center-tag '+(r.end?"resolved":esc(r.level))+'">'+esc(severity[r.level])+'</span><b>'+esc(r.title)+'</b></div>'+
+      '<p>'+status+' · '+span+' · '+Number(r.count)+tr(" 次"," events")+'</p>'+line(tr("首次发现","Detected"),fmtEventTime(r.start))+
+      (r.ack?line(tr("确认","Acknowledged"),fmtEventTime(r.ack)):"")+(r.end?line(tr("恢复","Recovered"),fmtEventTime(r.end)):"")+
+      (r.occurrences||[]).map(n=>line(tr("上次故障","Prior incident"),fmtEventTime(n.start)+" – "+fmtEventTime(n.end))).join("")+
+      (r.notes||[]).map(n=>line(fmtEventTime(n.ts),n.text)).join("")+
+      '<div class="ops-buttons">'+(!r.end&&!r.ack?centerBtn("ack",tr("确认告警","Acknowledge"),true):"")+
+      '<details><summary>'+tr("添加备注","Add note")+'</summary><input type="text" maxlength="240" required aria-label="'+tr("处理备注","Note")+'">'+centerBtn("note",tr("保存","Save"))+'</details></div></article>';
+  }
+  function modelCard(r,i){
+    const rate=r.total?(100*r.ok/r.total).toFixed(1)+"%":"—";
+    const latency=r.samples?(r.seconds/r.samples).toFixed(2)+" s":"—";
+    const field=(name,k)=>'<label>'+name+'<input required type="number" min="0" max="10000000" step="any" value="'+(r.prices?Number(r.prices[k]):"")+'"></label>';
+    return '<article class="center-entry" data-record="'+esc(r.id)+'"><small>'+esc(r.provider)+'</small><div class="ops-row"><b>'+(i+1)+'. '+esc(r.model)+'</b><b>'+Number(r.input+r.output).toLocaleString()+' Token</b></div><div class="center-stat">'+
+      [[tr("成功率","Success"),rate],[tr("请求数","Requests"),r.total],[tr("平均耗时","Mean latency"),latency]].map(([a,b])=>'<div><small>'+a+'</small><strong>'+esc(b)+'</strong></div>').join("")+'</div>'+
+      '<p>'+tr("失败 ","Failed ")+(r.total-r.ok)+tr(" · 超时 "," · Timeout ")+r.timeout+tr(" · 限流 "," · Limited ")+r.limited+tr(" · 原因未细分 "," · Unspecified ")+r.unknown+tr(" · 中止 "," · Aborted ")+r.aborted+'</p>'+
+      '<details><summary>'+tr("预估费用 ","Estimated cost ")+(r.cost==null?tr("未定价","Set prices"):"¥"+Number(r.cost).toFixed(5))+'</summary><p>'+tr("每百万 Token 单价（元），缓存输入按输入单价计。","CNY per million tokens. Cached input uses the input rate.")+'</p><div class="ops-fields">'+field(tr("输入","Input"),0)+field(tr("输出","Output"),1)+'</div>'+centerBtn("prices",tr("保存单价","Save prices"))+'</details></article>';
+  }
+  function drawCenter(d){
+    centerData=d;
+    const rows=d.incidents, pending=rows.filter(r=>!r.end&&!r.ack).length, open=rows.filter(r=>!r.end).length;
+    const resolved=rows.filter(r=>r.end);
+    const mean=resolved.length?Math.round(resolved.reduce((n,r)=>n+r.end-r.start,0)/resolved.length/60)+tr(" 分钟"," min"):"—";
+    const query=(document.querySelector("[data-center-query]")?.value||"").trim().toLowerCase(), from=document.querySelector("[data-center-from]")?.value||"", to=document.querySelector("[data-center-to]")?.value||"";
+    const filtered=rows.filter(r=>{const day=new Date(r.start*1000).toISOString().slice(0,10), hit=(r.title+" "+r.key).toLowerCase().includes(query);return (centerFilter==="open"?!r.end:centerFilter==="closed"?!!r.end:centerFilter==="all"||r.level===centerFilter)&&hit&&(!from||day>=from)&&(!to||day<=to);});
+    const filters=[["all",tr("全部","All")],["open",tr("未恢复","Active")],["closed",tr("已恢复","Resolved")],["urgent",tr("紧急","Urgent")],["important",tr("重要","Important")],["normal",tr("普通","Normal")]];
+    const g=d.guard;
+    const guard=!g?tr("等待助手巡检","Waiting for host checks"):(!g.ts||Date.now()/1000-g.ts>180?tr("巡检超时","Checks stale"):g.active.length?tr("异常 ","Issues ")+g.active.join(" / "):tr("正常","Healthy"));
+    const incidents=opsSection(tr("告警中心","Incidents"),tr("待确认 ","Pending ")+pending+tr(" · 未恢复 "," · Active ")+open+tr(" · 平均恢复 "," · Mean recovery ")+mean,
+      '<div class="ops-buttons"><select data-filter aria-label="'+tr("筛选告警","Filter")+'">'+filters.map(([k,t])=>'<option value="'+k+'" '+(k===centerFilter?"selected":"")+'>'+t+'</option>').join("")+'</select><input data-center-query type="search" placeholder="'+tr("搜索标题或目标","Search title or target")+'" value="'+esc(query)+'"><input data-center-from type="date" value="'+esc(from)+'"><input data-center-to type="date" value="'+esc(to)+'"><input id="opsRestoreId" type="text" maxlength="40" placeholder="daily/20261230">'+centerBtn("restore_check",tr("校验恢复范围","Preflight restore"))+centerBtn("csv",tr("导出筛选 CSV","Export filtered CSV"))+prefLink("incidents")+'</div>'+
+      (filtered.slice(0,centerMax).map(incidentCard).join("")||'<p>'+tr("暂无符合条件的记录","No matching incidents")+'</p>')+(filtered.length>centerMax?centerBtn("more",tr("显示更多","Show more")):"")+
+      '<small>'+tr("保留上限 ","Record limit ")+Number(d.keep||250)+tr(" 条，未恢复记录优先保留。"," · Active incidents are retained.")+'</small>');
+    const diagnosis=(d.model_diagnosis||[]).map(x=>'<p class="ops-warn"><b>'+esc(x.title)+'</b> · '+esc(x.reasons.join("；"))+'<br><small>'+esc(x.suggestion)+'</small></p>').join("");
+    const models=opsSection(tr("模型健康","Model health"),!d.enabled?tr("模型监控已关闭","Model monitoring disabled"):d.error?tr("请求账本暂不可用","Request ledger unavailable"):tr("按当日 Token 排行，中止请求不计入成功率。","Ranked by daily tokens. Aborted requests excluded from success rates."),
+      '<div class="ops-buttons"><select aria-label="'+tr("日期","Date")+'" data-day>'+d.days.map(date=>'<option '+(d.day===date?"selected":"")+'>'+esc(date)+'</option>').join("")+'</select>'+prefLink("models")+'</div>'+
+      '<details><summary>'+tr("连续失败提醒 · ","Alert after ")+Number(d.limit)+tr(" 次"," failures")+'</summary><p>'+tr("同一供应商和模型连续失败 2–20 次可提醒。仅使用实际调用记录。","Choose 2–20 consecutive failures for a provider and model. Uses real requests only.")+'</p><input type="number" min="2" max="20" required aria-label="'+tr("提醒阈值","Threshold")+'" value="'+Number(d.limit)+'">'+centerBtn("threshold",tr("保存","Save"))+'</details>'+
+      diagnosis+(d.models.map(modelCard).join("")||'<p>'+tr("当日暂无请求记录","No requests on this date")+'</p>')+
+      '<small>'+tr("超时和限流仅统计明确标记的记录。未细分的失败不作推断。","Only explicitly classified timeouts and rate limits are counted.")+'</small>');
+    $("centerContent").innerHTML='<div class="ops-banner"><div><span class="ops-badge">'+tr("独立守护","Host watchdog")+'</span><h3>'+esc(guard)+'</h3><small>'+esc(g?(g.mail?tr("独立邮件已配置","Mail configured"):tr("独立邮件未配置","Mail not configured"))+(g.recover?tr(" · 异常退出自动拉起已开"," · Crash recovery on"):tr(" · 自动拉起已关"," · Recovery off")):"")+'</small></div>'+centerBtn("status",tr("刷新","Refresh"))+'</div><div class="ops-grid">'+incidents+models+'</div>';
+  }
+  async function centerCall(operation="status",fields={}){
+    if(centerBusy)return;
+    const bridge=getBridge();
+    if(!bridge)return;
+    centerBusy=true;
+    try{
+      const data=await bridge.apiPost("dashboard",{action:"center",operation,confirm:operation,day:centerDay,...fields});
+      if(!data?.ok)throw Error("center");
+      if(operation==="csv"){
+        const url=URL.createObjectURL(new Blob(["\ufeff",data.csv],{type:"text/csv;charset=utf-8"}));
+        const a=document.createElement("a");a.href=url;a.download="watchdog-incidents.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      }else {
+        if(prefLoaded&&operation==="threshold")prefs.limit=savedPrefs.limit=data.limit;
+        if(prefLoaded&&operation==="prices"){
+          prefs.prices[fields.id]=[...fields.prices];savedPrefs.prices[fields.id]=[...fields.prices];
+        }
+        drawCenter(data);
+      }
+      $("centerHint").textContent=operation==="status"?"":tr("操作成功","Done");
+    }catch(e){$("centerHint").textContent=tr("����ʧ�ܣ���ˢ�²�����¼״̬�����롣","Refresh and check your login and values.");}
+    finally{centerBusy=false;}
+  }
+
+  $("centerContent").addEventListener("change",e=>{
+    if(e.target.matches("[data-filter]")){centerFilter=e.target.value;centerMax=12;drawCenter(centerData);}
+    if(e.target.matches("[data-center-from],[data-center-to],[data-center-query]")){centerMax=12;drawCenter(centerData);}
+    if(e.target.matches("[data-day]")){centerDay=e.target.value;centerCall();}
+  });
+  $("centerContent").addEventListener("click",e=>{
+    const b=e.target.closest("[data-center]");
+    if(!b)return;
+    const op=b.dataset.center;
+    if(op==="more"){centerMax+=12;drawCenter(centerData);return;}
+    const id=b.closest("[data-record]")?.dataset.record;
+    const inputs=Array.from(b.closest("details")?.querySelectorAll("input")||[]);
+    if(!inputs.every(i=>i.reportValidity()))return;
+    const fields={id};
+    if(op==="note")fields.text=inputs[0].value;
+    if(op==="csv"){fields.query=document.querySelector("[data-center-query]")?.value||"";fields.level=["urgent","important","normal"].includes(centerFilter)?centerFilter:"all";fields.status=centerFilter==="open"||centerFilter==="closed"?centerFilter:"all";fields.start=document.querySelector("[data-center-from]")?.value||"";fields.end=document.querySelector("[data-center-to]")?.value||"";}
+    if(op==="threshold")fields.limit=Number(inputs[0].value);
+    if(op==="prices")fields.prices=inputs.map(i=>Number(i.value));
+    centerCall(op,fields);
+  });
   function switchView(view) {
-    if (view !== "settings" && view !== "dashboard") return;
+    if (!["settings","dashboard","ops","center"].includes(view)) return;
     settingsState.view = view;
     const isSettings = view === "settings";
-    $("viewDashboard").hidden = isSettings;
+    $("viewDashboard").hidden = view !== "dashboard";
+    $("viewCenter").hidden=view!=="center";
+    $("viewOps").hidden = view !== "ops";
     $("viewSettings").hidden = !isSettings;
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       const active = btn.getAttribute("data-tab") === view;
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
     });
-    document.querySelectorAll(".dash-only").forEach((el) => { el.hidden = isSettings; });
+    document.querySelectorAll(".dash-only").forEach((el) => { el.hidden = view!=="dashboard"; });
     document.querySelectorAll(".settings-only").forEach((el) => { el.hidden = !isSettings; });
     const subTitle = $("pageSubTitle");
+    if(view==="center"){
+      if(subTitle)subTitle.textContent=tr("· 监控中心","· Monitoring");
+      centerCall();
+      return;
+    }
+    if (view==="ops"){
+      if (subTitle) subTitle.textContent = tr("· 服务与备份","· Services & backups");
+      opsCall();
+      return;
+    }
     if (subTitle) subTitle.textContent = isSettings ? T("· 插件设置") : T("· 状态看板");
     if (isSettings) {
       if (!settingsState.loaded && !settingsState.loading) loadSettings(false);
-      else updateSaveState();
+      else { updateSaveState();readPrefs(); }
     } else if (state.booted) {
       refresh(false);
     }
@@ -2004,6 +2570,7 @@
       return;
     }
     if (act === "reload_settings") {
+      if(isSettingsDirty()&&!window.confirm(tr("重新加载会放弃未保存的修改，继续吗？","Discard unsaved changes and reload?")))return;
       await loadSettings(true);
       return;
     }
@@ -2068,6 +2635,13 @@
   }
 
   document.addEventListener("click", (event) => {
+    const link=event.target?.closest?.("[data-pref-link]");
+    if(link){
+      selectSection(link.dataset.prefLink);
+      switchView("settings");
+      $("viewSettings").scrollIntoView({block:"start"});
+      return;
+    }
     const tabBtn = event.target && event.target.closest ? event.target.closest("[data-tab]") : null;
     if (tabBtn) {
       event.preventDefault();
@@ -2195,7 +2769,12 @@
   function startAutoRefresh() {
     if (refreshTimer) clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
-      if (!document.hidden && !state.busy && state.booted) refresh(false);
+      if (document.hidden || state.busy || !state.booted) return;
+      if(settingsState.view==="center"){
+        if(!$("centerContent").querySelector("details[open]")&&!$("centerContent").contains(document.activeElement))centerCall();
+      }else if (settingsState.view==="ops"){
+        if (!$("opsConfirm").open && !$("opsContent").contains(document.activeElement) && !$("opsContent").querySelector("details[open],[data-dirty]")) opsCall();
+      } else refresh(false);
     }, 10000);
   }
 

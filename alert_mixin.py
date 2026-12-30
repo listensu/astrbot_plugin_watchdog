@@ -546,6 +546,22 @@ class AlertMixin:
             level=int(sm.snapshot.escalate_level or 0),
             cause=str(sm.snapshot.offline_cause or ""),
         )
+        if (
+            event in ("offline", "escalate")
+            and self._cfg("container_monitor_enable", False)
+            and target_label == self._primary_target
+        ):
+            from .health import read_feed
+
+            row = read_feed().get("containers", {}).get("NapCat")
+            if row and not row["running"]:
+                body += "\n容器观测 · NapCat " + (
+                    "因内存不足退出，请检查内存峰值与容器限制。"
+                    if row["oom"]
+                    else "未运行，请先检查容器状态和启动日志。"
+                )
+            elif row and sm.snapshot.offline_cause == "target_only":
+                body += "\n容器观测 · NapCat 运行中，外网可达。若目标使用 NapCat，请检查登录状态及 OneBot 连接。"
         await self._send_rendered(event, title, body, target_label, channels=channels)
 
     async def _render_aggregate_alert(
@@ -655,6 +671,10 @@ class AlertMixin:
         report_date: str = "",
     ) -> str:
         """返回 delivered / queued / unavailable / failed，避免把尝试当作送达。"""
+        from .center import route
+
+        if channels is None:
+            channels = route(self, event, target_label)
         notifiers = self._routed_notifiers(channels)
         if not notifiers and (report_date or event == "test"):
             self.logger.warning("无可用渠道，%s 未发送", event)

@@ -801,6 +801,9 @@ class QQWatchdogPlugin(
             if sm_obj.state == WatchState.OFFLINE:
                 sm_obj.snapshot.acked = True
                 self._persist_target_state(tgt, sm_obj)
+                from .center import acknowledge
+
+                acknowledge(self, tgt)
                 acked.append(tgt)
         if not acked:
             yield event.plain_result(t("cmd_ack_none", locale))
@@ -834,6 +837,9 @@ class QQWatchdogPlugin(
         sm_obj = self.sm if target == self._primary_target else self._extra_sms[target]
         sm_obj.snapshot.acked = True
         self._persist_target_state(target, sm_obj)
+        from .center import acknowledge
+
+        acknowledge(self, target)
         yield event.plain_result(t("btn_ack_done", locale, target=target))
 
     @filter.button_action("watchdog:probe")

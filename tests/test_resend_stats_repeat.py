@@ -298,7 +298,8 @@ def test_outage_crossing_midnight_counts_on_start_day(tmp_path, monkeypatch) -> 
     assert duration == 120
     assert days[_day_key(start)]["offline_count"] == 1
     assert days[_day_key(start)]["recover_count"] == 1
-    assert days[_day_key(start)]["offline_seconds"] == 120
+    assert days[_day_key(start)]["offline_seconds"] == 60
+    assert days[_day_key(now)]["offline_seconds"] == 60
     assert days.get(_day_key(now), {}).get("recover_count", 0) == 0
     text = "\n".join(run_cmd(p, "cmd_stats"))
     assert "今日：掉线 0 次" in text

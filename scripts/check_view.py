@@ -19,13 +19,35 @@ const dash = {
   events:[{state:"ONLINE",duration:300,target:"A",ts:1799999999}],
   queue:[{id:"row1",event:"offline",target:"A",channels:["email"],ts:1799999000,attempts:1,next_try:1800000120,expires:1800050000}]
 };
-let retried = 0;
+let retried = 0, enhanced=false, opCount=0;
+const newPrefs={model_on:true,model_notice:true,limit:3,minutes:1,slow:0,budget:0,keep:250,merge:0,probe:"urgent",resource:"important",model:"important",guard:"urgent",restart:"normal"};
+const hostPrefs={heartbeat_sec:300,restart_count:3,restart_minutes:10,mail:false,has_recipient:false,auto_check:true,update_notice:true,recover:false,check_hours:12};
+let testRates={};
 window.AstrBotPluginView={
   ready:async()=>{},
   apiGet:async (k,opts)=>k==="dashboard"?dash:SETTINGS[opts.locale],
   apiPost:async(k,p)=>{
     if (k==="dashboard" && p.action==="resend" && p.id==="row1") {
       retried++;dash.queue=[];return {ok:true,delivered:1};
+    }
+    if(p.action==="center" && ["configure","options"].includes(p.operation)){
+      if(p.operation==="configure"){
+        if(p.patch.prices)testRates=p.patch.prices;
+        Object.assign(newPrefs,p.patch);
+      }
+      return {ok:true,options:newPrefs,prices:testRates,channels:["platform","email"],labels:{a:"Example / Model A"}};
+    }
+    if(p.action==="center" && p.operation==="threshold")newPrefs.limit=p.limit;
+    if(p.action==="assistant" && p.operation==="configure"){
+      Object.assign(hostPrefs,JSON.parse(p.value));
+      return {ok:true,preferences:hostPrefs};
+    }
+    if(k==="dashboard" && p.action==="center")return {ok:true,enabled:true,limit:newPrefs.limit,day:"2026-12-30",days:["2026-12-30"],incidents:[{id:"a",title:"Test outage",start:1798610000,level:"urgent",count:2,notes:[],ack:p.operation==="ack"?1798610120:0}],models:[{model:"Model A",provider:"Example",input:123,output:25,ok:3,total:4,samples:4,seconds:5,timeout:1,limited:0,unknown:0,aborted:0}]};
+    if (k==="dashboard" && p.action==="assistant"){
+      if (p.operation==="trend")return {ok:true,points:[{ts:1800000000,cpu:42,memory:68}]};
+      if (p.operation==="status")return {ok:true,version:"1.6.2",local:[],plan:{times:[],keep:7},host:enhanced?{version:"1.7.0",terminal_cli:true,signed_stage:true,fetch_stage:true,preferences:hostPrefs,online:{version:"1.6.3",status:"available",size:24320},schedule:"04:00",times:["04:00"],weekdays:[0],keep:{daily:7,weekly:4,manual:3,full:3},backups:[],count:0,total:0,free:12345,collector:true,jobs:{},history:[]}:null};
+      if (p.operation==="online_update" && p.value==="1.6.3" && p.confirm===p.operation){opCount++;return {ok:true};}
+      if (p.operation==="local_schedule" && JSON.parse(p.value).times[0]==="03:30" && p.confirm===p.operation){ opCount++;enhanced=true;return {ok:true}; }
     }
     throw Error("Unexpected action");
   }
@@ -53,8 +75,104 @@ document.addEventListener("DOMContentLoaded",()=>setTimeout(async()=>{
     find("#language").click();
     await new Promise(r=>setTimeout(r,60));
     check(find("#settingsContent").textContent.includes("NapCat 进程名称"),"Chinese settings");
+    const choose=k=>{const el=find("#settingsPicker");el.value=k;el.dispatchEvent(new Event("change"));};
+    const change=(k,v)=>{const el=find(k);el.value=v;el.dispatchEvent(new Event("input",{bubbles:true}));};
+    check(!find("[data-panel=basic]").hidden && find("[data-panel=monitor]").hidden,"Focused settings");
+    choose("models");
+    check(!find("[data-panel=models]").hidden && find("[data-pref=limit]").value==="3","Local model settings");
+    change("[data-pref=limit]","5");
+    change("[data-side='0']","0.8");
+    change("[data-side='1']","2");
+    choose("incidents");
+    change("[data-pref=keep]","150");
+    check(!find("[data-panel=incidents]").hidden,"Incident preferences");
+    change("#settingsSearch","连续失败");
+    check(!find("[data-panel=models]").hidden && find("[data-panel=incidents]").hidden,"Filter sections");
+    change("#settingsSearch","");
+    choose("updates");
+    check(find("[data-panel=updates]").innerText.includes("未连接"),"No host");
+    find(".save-settings-btn").click();
+    await new Promise(r=>setTimeout(r,30));
+    check(newPrefs.limit===5 && newPrefs.keep===150 && testRates.a[0]===0.8,"Save settings without assistant");
     find("[data-tab=dashboard]").click();
     check(find("#retryTitle").textContent==="补发队列","Chinese dashboard");
+    find("[data-period='7']").click();
+    await new Promise(r=>setTimeout(r,40));
+    check(find("#trendUpdated").innerText.includes("42.0"),"History range");
+    find("#opsTab").click();
+    await new Promise(r=>setTimeout(r,50));
+    check(find("#opsContent").innerText.includes("普通模式"),"Standalone");
+    const localCount=find('[data-scope=local] select');
+    localCount.value="1";
+    localCount.dispatchEvent(new Event("input",{bubbles:true}));
+    find('input[name=opsLocalTime]').value="03:30";
+    find('[data-op=local_schedule]').click();
+    check(find("#opsConfirm").open && !opCount,"Confirm first");
+    find("#opsOK").click();
+    await new Promise(r=>setTimeout(r,50));
+    check(opCount===1 && find("#opsContent").innerText.includes("增强模式"),"Enhanced");
+    check(find("input[name=opsTime]").value==="04:00","Schedule");
+    find("[data-op=online_update]").click();
+    check(find("#opsConfirm").open && find("#opsQuestion").innerText.includes("1.6.3") && find("#opsNote").innerText.includes("签名"),"Confirm assistant update");
+    find("#opsCancel").click();
+    check(opCount===1,"Cancel without installing");
+    find("[data-op=online_update]").click();
+    find("#opsOK").click();
+    await new Promise(r=>setTimeout(r,50));
+    check(opCount===2,"Install only after explicit approval");
+    const hp=find('[data-scope=host]');
+    hp.open=true;
+    hp.querySelector("select").value="2";
+    hp.querySelector("select").dispatchEvent(new Event("input",{bubbles:true}));
+    const slots=hp.querySelectorAll("input[type=time]");
+    check(slots.length===2 && slots[1].value==="16:00","Two slots");
+    slots[1].value="04:00";
+    find("[data-op=schedule]").click();
+    check(!find("#opsConfirm").open,"Duplicate time");
+    slots[1].value="16:00";
+    hp.querySelector("[data-keep=daily]").value="14";
+    hp.querySelectorAll("input[type=checkbox]")[3].click();
+    find("[data-op=schedule]").click();
+    check(find("#opsConfirm").open && find("#opsQuestion").innerText.includes("14") && find("#opsQuestion").innerText.includes("周四"),"Host schedule confirmation");
+    find("#opsCancel").click();
+    check(find("#viewOps").scrollWidth<=find("#viewOps").clientWidth+1,"Expanded schedule");
+    check(find("[data-op=remove]").disabled,"Host approval");
+    const commands=Array.from(document.querySelectorAll(".terminal-line code"));
+    check(commands.map(el=>el.textContent).join("|")==="sudo wd-host fetch|sudo wd-host stage|sudo wd-host allow-remove","Terminal commands");
+    commands.forEach(el=>el.closest("details").open=true);
+    check(document.querySelectorAll("[data-copy-terminal]").length===3,"Copy buttons");
+    find("#language").click();
+    await new Promise(r=>setTimeout(r,40));
+    check(find("#opsContent").innerText.includes("Server backups"),"Assistant English");
+    check(find("#viewOps").scrollWidth<=find("#viewOps").clientWidth+1,"Services layout");
+    find("#centerTab").click();
+    await new Promise(r=>setTimeout(r,50));
+    check(find("#viewCenter").innerText.includes("75.0%") && find("#viewCenter").innerText.includes("Test outage"),"Center");
+    find("[data-center=ack]").click();
+    await new Promise(r=>setTimeout(r,50));
+    check(find("#viewCenter").innerText.includes("Acknowledged"),"Center ack");
+    check(find("#viewCenter").scrollWidth<=find("#viewCenter").clientWidth+1,"Center layout");
+    check(find("#centerContent").innerText.includes("5 failures") || find("#centerContent").textContent.includes("5 failures"),"Limit synced from settings");
+    const threshold=find("[data-center=threshold]").closest("details");
+    threshold.open=true;
+    threshold.querySelector("input").value="7";
+    find("[data-center=threshold]").click();
+    await new Promise(r=>setTimeout(r,40));
+    find("[data-pref-link=models]").click();
+    await new Promise(r=>setTimeout(r,50));
+    check(!find("[data-panel=models]").hidden && !find("#viewSettings").hidden,"Settings shortcut");
+    check(find("[data-pref=limit]").value==="7","Quick settings synced");
+    for(const key of ["basic","guard","updates","incidents","channels","models"]){
+      choose(key);
+      check(find("#viewSettings").scrollWidth<=find("#viewSettings").clientWidth+1,"Settings layout "+key);
+    }
+    choose("guard");
+    change("[data-pref=heartbeat_sec]","420");
+    choose("updates");
+    change("[data-pref=check_hours]","24");
+    find(".save-settings-btn").click();
+    await new Promise(r=>setTimeout(r,50));
+    check(hostPrefs.heartbeat_sec===420 && hostPrefs.check_hours===24,"Host settings saved");
     document.documentElement.dataset.smoke="passed";
   } catch(e) {document.documentElement.dataset.error=e.message}
 },120));
@@ -100,7 +218,7 @@ def main():
                 "--disable-gpu",
                 "--disable-extensions",
                 "--dump-dom",
-                "--virtual-time-budget=1400",
+                "--virtual-time-budget=2400",
                 f"--window-size={width},960",
                 f"--user-data-dir={tmp}/profile{width}",
                 path.as_uri(),

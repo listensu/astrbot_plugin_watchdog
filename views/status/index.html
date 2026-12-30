@@ -28,6 +28,8 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1z"/></svg>
         设置
       </button>
+      <button type="button" id="centerTab" class="tab-btn" data-tab="center" role="tab" aria-selected="false">监控中心</button>
+      <button type="button" id="opsTab" class="tab-btn" data-tab="ops" role="tab" aria-selected="false">服务与备份</button>
     </nav>
     <div class="top-actions">
       <button type="button" class="btn btn-ghost" id="language">English</button>
@@ -70,6 +72,13 @@
     <div class="panel-head">
       <h2>运行趋势 <span class="panel-sub">服务器资源历史与近 7 天可用率</span></h2>
       <span class="count-pill" id="trendUpdated">加载中…</span>
+    </div>
+    <div class="ops-buttons" id="trendRanges">
+      <button type="button" class="btn btn-primary" data-period="0">1h</button>
+      <button type="button" class="btn btn-ghost" data-period="1">24h</button>
+      <button type="button" class="btn btn-ghost" data-period="7">7d</button>
+      <button type="button" class="btn btn-ghost" data-period="30">30d</button>
+      <small id="trendExplanation"></small>
     </div>
     <div class="trend-grid">
       <div class="trend-card">
@@ -228,32 +237,37 @@
   </section>
   </main>
 
+  <main id="viewCenter" hidden>
+    <div id="centerHint" role="status" aria-live="polite"></div>
+    <div id="centerContent"></div>
+  </main>
+  <main id="viewOps" hidden>
+      <div id="opsHint" role="status" aria-live="polite"></div>
+      <div id="opsContent"></div>
+      <dialog id="opsConfirm" aria-labelledby="opsQuestion">
+        <strong id="opsQuestion"></strong><p id="opsNote"></p>
+        <div class="ops-buttons"><button id="opsCancel" type="button" class="btn btn-ghost">取消</button><button id="opsOK" type="button" class="btn btn-primary">确认</button></div>
+      </dialog>
+  </main>
   <main id="viewSettings" hidden>
-    <section class="hero settings-hero">
-      <svg class="hero-art" viewBox="0 0 270 230" aria-hidden="true">
-        <circle cx="190" cy="112" r="78" fill="rgba(59,130,246,.14)" />
-        <circle cx="178" cy="98" r="92" fill="none" stroke="rgba(96,165,250,.30)" stroke-width="1" />
-        <circle cx="106" cy="132" r="56" fill="rgba(56,189,248,.12)" stroke="rgba(56,189,248,.24)" stroke-width="1" />
-        <circle cx="214" cy="150" r="24" fill="rgba(59,130,246,.9)" opacity=".85" />
-      </svg>
-      <div class="hero-content">
-        <div class="hero-eyebrow">CONFIGURATION</div>
-        <h2 class="hero-title">插件设置</h2>
-        <p class="hero-desc">修改监控目标、告警渠道与通知策略。保存后立即生效，无需重载插件；授权码与 Webhook 密钥等敏感字段不会回显，留空表示保持原值。</p>
-        <div class="hero-chips">
-          <span class="chip"><i class="dot green"></i>保存后立即生效</span>
-          <span class="chip">敏感字段不回显</span>
-          <span class="chip" id="settingsDirtyChip">加载中…</span>
-        </div>
-      </div>
-    </section>
-
+    <div class="settings-tools">
+      <input type="search" id="settingsSearch" autocomplete="off">
+      <select id="settingsPicker"></select>
+      <span class="chip" id="settingsDirtyChip">加载中…</span>
+    </div>
+    <div class="settings-workspace">
+      <nav id="settingsMenu"></nav>
+      <div class="settings-panels">
     <div id="settingsContent">
       <section class="panel" style="margin-top:16px">
         <div class="empty">正在加载设置…</div>
       </section>
     </div>
 
+      <div id="prefsContent"></div>
+      <p id="settingsEmpty" hidden></p>
+      </div>
+    </div>
     <div class="settings-footer">
       <div class="settings-footer-status" id="settingsFooterText">正在加载设置…</div>
       <div class="settings-footer-actions">

@@ -550,6 +550,14 @@ class WebMixin:
             self.logger.info(
                 "视图操作 %s（user=%s, target=%s）", action, username, target
             )
+        if action == "center":
+            from .center import dashboard
+
+            return dashboard(self, payload, username)
+        if action == "assistant":
+            from .assistant import manage
+
+            return await manage(self, payload, username, locale)
         if action == "export_settings":
             try:
                 data = self._export_settings_payload()
@@ -627,6 +635,9 @@ class WebMixin:
                 if sm_obj.state == WatchState.OFFLINE:
                     sm_obj.snapshot.acked = True
                     self._persist_target_state(tgt, sm_obj)
+                    from .center import acknowledge
+
+                    acknowledge(self, tgt)
                     acked.append(tgt)
             return {"ok": True, "action": action, "acked": acked}
         if action == "mute":

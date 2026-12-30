@@ -24,6 +24,8 @@ WHITELIST = [
     "usage.py",
     "sysinfo.py",
     "health.py",
+    "assistant.py",
+    "center.py",
     "state_machine.py",
     "platform_health.py",
     "probe.py",

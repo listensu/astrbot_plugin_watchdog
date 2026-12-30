@@ -57,6 +57,7 @@ def evaluate(
     now: float,
     allow: bool,
     monitor_containers: bool,
+    kinds: dict[str, str] | None = None,
 ) -> list[str]:
     """State is persisted in store.meta. Never count the same sample twice."""
     ts = sample.get("ts", 0)
@@ -104,17 +105,37 @@ def evaluate(
             )
     if not monitor_containers:
         state.pop("containers", None)
+        state.pop("pending_container", None)
         return events
     seen = state.setdefault("containers", {})
+    pending = state.setdefault("pending_container", {})
+    queued_kinds = state.setdefault("pending_kinds", {})
+    if allow and pending:
+        if kinds is not None:
+            for name, text in pending.items():
+                kinds[text] = queued_kinds.get(name, "guard")
+        queued_kinds.clear()
+        events.extend(pending.values())
+        pending.clear()
+
+    def notify(key: str, text: str, kind: str = "guard") -> None:
+        if allow:
+            events.append(text)
+            if kinds is not None:
+                kinds[text] = kind
+        else:
+            pending[key] = text
+            queued_kinds[key] = kind
+
     for name, c in sample["containers"].items():
         old = seen.get(name)
         if old is None and c["running"]:
             seen[name] = c
             continue
         if not c["running"]:
-            if allow and (old is None or old["running"]):
-                events.append(
-                    name + (" 容器因内存不足退出" if c["oom"] else " 容器未运行")
+            if old is None or old["running"]:
+                notify(
+                    name, name + (" 容器因内存不足退出" if c["oom"] else " 容器未运行")
                 )
                 seen[name] = c
             continue
@@ -125,8 +146,6 @@ def evaluate(
             or c["started"] != old["started"]
             or c["restarts"] > old["restarts"]
         ):
-            if not allow:
-                continue
             delta = max(0, c["restarts"] - old["restarts"])
             row["restarts"] += max(1, delta)
             reason = (
@@ -138,7 +157,9 @@ def evaluate(
                     else "启动时间变化，请核对是否为计划重启"
                 )
             )
-            events.append(f"{name} 容器{reason}")
+            notify(
+                name, f"{name} 容器{reason}", "restart" if old["running"] else "guard"
+            )
         seen[name] = c
     return events
 

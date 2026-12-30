@@ -177,7 +177,10 @@ class UsageMixin:
             )
             if report_at is not None:
                 return dict(summaries, enabled=True, error=error)
+            from .center import summarize
+
             self._usage_cache = {
+                "models": summarize(rows, time.time()),
                 "at": time.time(),
                 "today": summaries["today"],
                 "yesterday": summaries["yesterday"],
