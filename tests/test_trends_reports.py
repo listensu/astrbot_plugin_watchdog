@@ -14,22 +14,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog import probe as probe_mod  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin, _day_key  # noqa: E402
-from astrbot_plugin_qq_watchdog.notifiers import webhook as webhook_mod  # noqa: E402
-from astrbot_plugin_qq_watchdog.notifiers.webhook import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core import probe as probe_mod  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin, _day_key  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.notifiers import webhook as webhook_mod  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.notifiers.webhook import (  # noqa: E402
     WebhookNotifier,
 )
-from astrbot_plugin_qq_watchdog.probe import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.probe import (  # noqa: E402
     ConnectivityResult,
     ProbeResult,
     check_external_connectivity as _real_check_connectivity,
 )
-from astrbot_plugin_qq_watchdog.sysinfo import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.sysinfo import (  # noqa: E402
     HISTORY_MAX_POINTS,
     SystemSampler,
 )
-from astrbot_plugin_qq_watchdog.utils import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.utils import (  # noqa: E402
     _maintenance_config_error,
     _maintenance_state,
     _parse_maintenance_windows,

@@ -8,9 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from astrbot_plugin_qq_watchdog.i18n import probe_method_label  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin  # noqa: E402
-from astrbot_plugin_qq_watchdog.probe import ProbeResult  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.i18n import probe_method_label  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.probe import ProbeResult  # noqa: E402
 
 
 class FakeContext:

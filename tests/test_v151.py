@@ -7,8 +7,8 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock
 import pytest
 from test_fourth_tier import make_plugin, collect
-from astrbot_plugin_qq_watchdog import health
-from astrbot_plugin_qq_watchdog.store import WatchStore
+from astrbot_plugin_qq_watchdog.core import health
+from astrbot_plugin_qq_watchdog.core.store import WatchStore
 
 
 @pytest.fixture

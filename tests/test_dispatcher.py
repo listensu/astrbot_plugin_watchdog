@@ -10,8 +10,8 @@ from pathlib import Path
 # 把插件包的父目录加入 path，以包名方式导入，保证相对导入可用。
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from astrbot_plugin_qq_watchdog.dispatcher import dispatch  # noqa: E402
-from astrbot_plugin_qq_watchdog.notifiers.base import BaseNotifier  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.dispatcher import dispatch  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.notifiers.base import BaseNotifier  # noqa: E402
 
 
 class FakeNotifier(BaseNotifier):

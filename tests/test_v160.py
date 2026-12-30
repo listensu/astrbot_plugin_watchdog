@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, Mock
 import time
 import pytest
 from test_fourth_tier import make_plugin
-from astrbot_plugin_qq_watchdog import assistant, health, sysinfo
-from astrbot_plugin_qq_watchdog.watch_mixin import _split_offline
-from astrbot_plugin_qq_watchdog.utils import _day_key
+from astrbot_plugin_qq_watchdog.core import assistant, health, sysinfo
+from astrbot_plugin_qq_watchdog.core.watch_mixin import _split_offline
+from astrbot_plugin_qq_watchdog.core.utils import _day_key
 
 
 @pytest.fixture

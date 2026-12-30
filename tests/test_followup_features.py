@@ -12,10 +12,10 @@ from typing import Any
 import pytest
 
 from astrbot.api.star import StarTools
-from astrbot_plugin_qq_watchdog import web_mixin as web_mod
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin
-from astrbot_plugin_qq_watchdog.sysinfo import HISTORY_FILENAME, SystemSampler
-from astrbot_plugin_qq_watchdog.utils import prune_channel_tests
+from astrbot_plugin_qq_watchdog.core import web_mixin as web_mod
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin
+from astrbot_plugin_qq_watchdog.core.sysinfo import HISTORY_FILENAME, SystemSampler
+from astrbot_plugin_qq_watchdog.core.utils import prune_channel_tests
 
 
 class FakeContext:

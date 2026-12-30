@@ -17,14 +17,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog.i18n import format_duration, t  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.i18n import format_duration, t  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import (  # noqa: E402
     _UNDELIVERED_TTL,
     QQWatchdogPlugin,
     _day_key,
 )
-from astrbot_plugin_qq_watchdog.probe import ProbeResult  # noqa: E402
-from astrbot_plugin_qq_watchdog.state_machine import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.probe import ProbeResult  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.state_machine import (  # noqa: E402
     Transition,
     WatchState,
 )

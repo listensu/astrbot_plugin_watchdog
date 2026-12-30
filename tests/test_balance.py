@@ -12,8 +12,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog import balance as bal_mod  # noqa: E402
-from astrbot_plugin_qq_watchdog.balance import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core import balance as bal_mod  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.balance import (  # noqa: E402
     BalanceQuery,
     adapter_url,
     build_balance_queries,
@@ -24,7 +24,7 @@ from astrbot_plugin_qq_watchdog.balance import (  # noqa: E402
     parse_custom_source,
     query_balance,
 )
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -641,7 +641,7 @@ def test_cmd_balance_outputs_text_and_handles_disabled(tmp_path, monkeypatch) ->
 
 def test_cmd_balance_alias_and_handler_registered() -> None:
     assert QQWatchdogPlugin is not None  # 类导入即注册
-    from astrbot_plugin_qq_watchdog.main import COMMAND_ALIASES
+    from astrbot_plugin_qq_watchdog.core.main import COMMAND_ALIASES
 
     assert COMMAND_ALIASES["wd_balance"] == {"看门狗余额"}
 

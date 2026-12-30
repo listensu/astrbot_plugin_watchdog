@@ -4,7 +4,7 @@ import time
 from unittest.mock import AsyncMock
 import pytest
 from test_fourth_tier import make_plugin
-from astrbot_plugin_qq_watchdog import center
+from astrbot_plugin_qq_watchdog.core import center
 
 
 @pytest.fixture
@@ -211,7 +211,7 @@ def test_alert_limits(plugin):
 
 
 def test_independent_monitor(plugin, monkeypatch):
-    from astrbot_plugin_qq_watchdog import usage_mixin
+    from astrbot_plugin_qq_watchdog.core import usage_mixin
 
     plugin.config["usage_enable"] = False
     plugin.context.get_db = lambda: None

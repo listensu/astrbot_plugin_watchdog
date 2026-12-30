@@ -7,10 +7,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import astrbot_plugin_qq_watchdog.main  # noqa: E402, F401
+import astrbot_plugin_qq_watchdog.core.main  # noqa: E402, F401
 from astrbot.core.star.filter.command import CommandFilter  # noqa: E402
 from astrbot.core.star.star_handler import star_handlers_registry  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import COMMAND_ALIASES  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import COMMAND_ALIASES  # noqa: E402
 
 
 def _registered_aliases() -> dict[str, set[str]]:
@@ -59,7 +59,7 @@ def test_handlers_bind_to_star_map_entry() -> None:
     from astrbot.core.star.star import star_map
     from astrbot.core.star.star_handler import star_handlers_registry
 
-    from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin
+    from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin
 
     bound = 0
     for handler in star_handlers_registry.star_handlers_map.values():

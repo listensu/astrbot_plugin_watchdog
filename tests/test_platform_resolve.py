@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin  # noqa: E402
 
 
 class FakeMeta:
@@ -117,7 +117,7 @@ def test_probe_command_reports_resolved_id() -> None:
     p._check_admin = lambda e: True  # type: ignore[method-assign]
 
     async def fake_probe():
-        from astrbot_plugin_qq_watchdog.probe import ProbeResult
+        from astrbot_plugin_qq_watchdog.core.probe import ProbeResult
 
         return ProbeResult(ok=True, method="instance", reason="")
 

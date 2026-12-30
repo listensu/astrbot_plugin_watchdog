@@ -14,15 +14,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog.dispatcher import ChannelBreaker, dispatch  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.dispatcher import ChannelBreaker, dispatch  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import (  # noqa: E402
     QQWatchdogPlugin,
     _day_key,
 )
-from astrbot_plugin_qq_watchdog.notifiers.base import BaseNotifier  # noqa: E402
-from astrbot_plugin_qq_watchdog.notifiers.webhook import WebhookNotifier  # noqa: E402
-from astrbot_plugin_qq_watchdog.probe import ProbeResult  # noqa: E402
-from astrbot_plugin_qq_watchdog.state_machine import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.notifiers.base import BaseNotifier  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.notifiers.webhook import WebhookNotifier  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.probe import ProbeResult  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.state_machine import (  # noqa: E402
     Transition,
     WatchState,
 )

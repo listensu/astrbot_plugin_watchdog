@@ -8,16 +8,16 @@ import sys
 from pathlib import Path
 
 from astrbot.api.star import StarTools
-from astrbot_plugin_qq_watchdog import web_mixin as web_mixin_mod
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin
-from astrbot_plugin_qq_watchdog.notifiers import (
+from astrbot_plugin_qq_watchdog.core import web_mixin as web_mixin_mod
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin
+from astrbot_plugin_qq_watchdog.core.notifiers import (
     BarkNotifier,
     DingTalkNotifier,
     ServerChanNotifier,
     TelegramNotifier,
     WeComNotifier,
 )
-from astrbot_plugin_qq_watchdog.utils import normalize_channel_name
+from astrbot_plugin_qq_watchdog.core.utils import normalize_channel_name
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 

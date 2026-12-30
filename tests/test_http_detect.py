@@ -9,10 +9,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog import probe as probe_mod  # noqa: E402
-from astrbot_plugin_qq_watchdog import web_mixin as web_mod  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin  # noqa: E402
-from astrbot_plugin_qq_watchdog.probe import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core import probe as probe_mod  # noqa: E402
+from astrbot_plugin_qq_watchdog.core import web_mixin as web_mod  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.probe import (  # noqa: E402
     DEFAULT_DETECT_HOSTS,
     DEFAULT_ONEBOT_HTTP_PORTS,
     _parse_hosts,

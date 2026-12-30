@@ -9,9 +9,9 @@ from pathlib import Path
 
 from astrbot.api import web as web_api
 from astrbot.api.star import StarTools
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin
-from astrbot_plugin_qq_watchdog.utils import channel_label, is_english_locale
-from astrbot_plugin_qq_watchdog.web_mixin import (
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin
+from astrbot_plugin_qq_watchdog.core.utils import channel_label, is_english_locale
+from astrbot_plugin_qq_watchdog.core.web_mixin import (
     _normalize_locale,
     _request_query_locale,
 )

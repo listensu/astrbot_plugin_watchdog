@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from astrbot_plugin_qq_watchdog.store import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.store import (  # noqa: E402
     MAX_TARGET_BUCKETS,
     WatchStore,
     prune_stats,

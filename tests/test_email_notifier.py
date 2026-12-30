@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from astrbot_plugin_qq_watchdog.notifiers.email import EmailNotifier  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.notifiers.email import EmailNotifier  # noqa: E402
 
 
 class FakeSMTP:
@@ -141,5 +141,5 @@ def test_email_missing_config_or_failure_returns_false(monkeypatch) -> None:
 def test_email_has_no_aiosmtplib_dependency() -> None:
     root = Path(__file__).resolve().parents[1]
     assert "aiosmtplib" not in (root / "requirements.txt").read_text(encoding="utf-8")
-    src = (root / "notifiers" / "email.py").read_text(encoding="utf-8")
+    src = (root / "core" / "notifiers" / "email.py").read_text(encoding="utf-8")
     assert "import aiosmtplib" not in src and "from aiosmtplib" not in src

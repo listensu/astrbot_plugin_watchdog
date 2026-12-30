@@ -16,17 +16,17 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog import usage_mixin as usage_mixin_mod  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import COMMAND_ALIASES  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin  # noqa: E402
-from astrbot_plugin_qq_watchdog.usage import aggregate_ranges  # noqa: E402
-from astrbot_plugin_qq_watchdog.usage import clean_label  # noqa: E402
-from astrbot_plugin_qq_watchdog.usage import fmt_rate  # noqa: E402
-from astrbot_plugin_qq_watchdog.usage import fmt_tokens  # noqa: E402
-from astrbot_plugin_qq_watchdog.usage import local_day_bounds  # noqa: E402
-from astrbot_plugin_qq_watchdog.usage import normalize_period  # noqa: E402
-from astrbot_plugin_qq_watchdog.usage import normalize_row  # noqa: E402
-from astrbot_plugin_qq_watchdog.usage import summarize_usage  # noqa: E402
+from astrbot_plugin_qq_watchdog.core import usage_mixin as usage_mixin_mod  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import COMMAND_ALIASES  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.usage import aggregate_ranges  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.usage import clean_label  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.usage import fmt_rate  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.usage import fmt_tokens  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.usage import local_day_bounds  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.usage import normalize_period  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.usage import normalize_row  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.usage import summarize_usage  # noqa: E402
 
 TZ = timezone(timedelta(hours=8))
 NOW = datetime(2026, 12, 22, 10, 0, tzinfo=TZ)

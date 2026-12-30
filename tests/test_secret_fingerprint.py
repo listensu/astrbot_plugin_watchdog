@@ -15,12 +15,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import (  # noqa: E402
     _KV_SECRET_FP_KEY,
     QQWatchdogPlugin,
     md5_fingerprint,
 )
-from astrbot_plugin_qq_watchdog.store import WatchStore  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.store import WatchStore  # noqa: E402
 
 RAW = "authcode-123456"
 MD5_RAW = md5_fingerprint(RAW)

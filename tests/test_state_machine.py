@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from astrbot_plugin_qq_watchdog.state_machine import WatchState, WatchStateMachine  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.state_machine import WatchState, WatchStateMachine  # noqa: E402
 
 
 def test_single_failure_does_not_alert_ac2():

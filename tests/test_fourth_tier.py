@@ -18,26 +18,26 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog.group_watch import GroupEventWatcher  # noqa: E402
-from astrbot_plugin_qq_watchdog.i18n import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.group_watch import GroupEventWatcher  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.i18n import (  # noqa: E402
     AGGREGATE_FIELDS,
     ALERT_FIELDS,
     unknown_template_fields,
 )
-from astrbot_plugin_qq_watchdog.main import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import (  # noqa: E402
     QQWatchdogPlugin,
     _day_key,
     _parse_hhmm,
     _quiet_config_error,
 )
-from astrbot_plugin_qq_watchdog.notifiers.webhook import WebhookNotifier  # noqa: E402
-from astrbot_plugin_qq_watchdog.probe import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.notifiers.webhook import WebhookNotifier  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.probe import (  # noqa: E402
     ProbeResult,
     ServiceProbe,
     ServiceTargetSpec,
     parse_service_targets,
 )
-from astrbot_plugin_qq_watchdog.state_machine import WatchState  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.state_machine import WatchState  # noqa: E402
 
 
 class FakeMeta:

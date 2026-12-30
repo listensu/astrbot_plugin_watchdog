@@ -124,7 +124,7 @@ def snapshot(folder: Path, settings: dict[str, Any]) -> str:
     if folder.is_symlink():
         raise ValueError()
     out = folder / f"wd-{time.time_ns()}.zip"
-    source = Path(__file__).parent
+    source = Path(__file__).resolve().parents[1]
     tmp = out.with_suffix(".tmp")
     try:
         with zipfile.ZipFile(tmp, "x", compression=zipfile.ZIP_DEFLATED) as z:
@@ -142,7 +142,7 @@ def snapshot(folder: Path, settings: dict[str, Any]) -> str:
                 "logo.png",
                 "LICENSE",
                 "README.md",
-                "notifiers/*.py",
+                "core/**/*.py",
                 "views/status/*.html",
                 "views/status/*.css",
                 "views/status/*.js",

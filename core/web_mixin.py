@@ -140,11 +140,8 @@ class WebMixin:
     def _conf_schema(self) -> dict[str, Any]:
         """读取插件配置表单 schema（_conf_schema.json）。"""
         try:
-            data = json.loads(
-                Path(__file__)
-                .with_name("_conf_schema.json")
-                .read_text(encoding="utf-8-sig")
-            )
+            schema_path = Path(__file__).resolve().parents[1] / "_conf_schema.json"
+            data = json.loads(schema_path.read_text(encoding="utf-8-sig"))
         except Exception as exc:  # noqa: BLE001
             self.logger.warning("读取配置 schema 失败: %s", exc)
             return {}
@@ -152,7 +149,7 @@ class WebMixin:
 
     def _settings_i18n(self, locale: str = "zh-CN") -> dict[str, Any]:
         """读取插件配置文案（用于设置页展示）；英文缺失时回退中文。"""
-        base = Path(__file__).parent / ".astrbot-plugin" / "i18n"
+        base = Path(__file__).resolve().parents[1] / ".astrbot-plugin" / "i18n"
         names = (
             ("en-US.json", "zh-CN.json")
             if is_english_locale(locale)

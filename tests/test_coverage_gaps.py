@@ -14,14 +14,14 @@ import pytest
 
 from astrbot.api import web as web_api
 from astrbot.api.star import StarTools
-from astrbot_plugin_qq_watchdog import platform_health as ph
-from astrbot_plugin_qq_watchdog import probe as probe_mod
-from astrbot_plugin_qq_watchdog import web_mixin as web_mod
-from astrbot_plugin_qq_watchdog import watch_mixin as watch_mod
-from astrbot_plugin_qq_watchdog.group_watch import GroupEventWatcher
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin
-from astrbot_plugin_qq_watchdog.probe import ProbeResult
-from astrbot_plugin_qq_watchdog.state_machine import WatchState
+from astrbot_plugin_qq_watchdog.core import platform_health as ph
+from astrbot_plugin_qq_watchdog.core import probe as probe_mod
+from astrbot_plugin_qq_watchdog.core import web_mixin as web_mod
+from astrbot_plugin_qq_watchdog.core import watch_mixin as watch_mod
+from astrbot_plugin_qq_watchdog.core.group_watch import GroupEventWatcher
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin
+from astrbot_plugin_qq_watchdog.core.probe import ProbeResult
+from astrbot_plugin_qq_watchdog.core.state_machine import WatchState
 
 
 class FakeContext:

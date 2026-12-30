@@ -23,7 +23,7 @@ jobs:
       - name: Type check all plugin modules
         run: >-
           mypy --ignore-missing-imports --follow-imports=silent
-          *.py notifiers/*.py
+          *.py core/*.py core/notifiers/*.py
 
   package:
     runs-on: ubuntu-latest

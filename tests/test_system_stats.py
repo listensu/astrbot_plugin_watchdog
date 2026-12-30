@@ -8,11 +8,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import astrbot_plugin_qq_watchdog.sysinfo as sysinfo_mod  # noqa: E402
+import astrbot_plugin_qq_watchdog.core.sysinfo as sysinfo_mod  # noqa: E402
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog import sysinfo  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin  # noqa: E402
-from astrbot_plugin_qq_watchdog.sysinfo import SystemSampler  # noqa: E402
+from astrbot_plugin_qq_watchdog.core import sysinfo  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.sysinfo import SystemSampler  # noqa: E402
 
 _GB = 1024**3
 _MB = 1024**2
@@ -295,7 +295,7 @@ def test_system_snapshot_without_sampler() -> None:
     class Bare:
         logger = types.SimpleNamespace(warning=lambda *a, **k: None)
 
-    from astrbot_plugin_qq_watchdog.web_mixin import WebMixin
+    from astrbot_plugin_qq_watchdog.core.web_mixin import WebMixin
 
     res = WebMixin._system_snapshot(Bare())  # type: ignore[arg-type]
     assert res == {"available": False, "reason": "未初始化"}
@@ -329,7 +329,7 @@ def _run_sys_cmd(plugin: QQWatchdogPlugin, admin: bool = True) -> str:
 
 
 def test_format_bytes_units() -> None:
-    from astrbot_plugin_qq_watchdog.utils import format_bytes
+    from astrbot_plugin_qq_watchdog.core.utils import format_bytes
 
     assert format_bytes(0) == "0 B"
     assert format_bytes(512) == "512 B"

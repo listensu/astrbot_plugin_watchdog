@@ -6,8 +6,8 @@ import asyncio
 import json
 
 from astrbot.api.star import StarTools
-from astrbot_plugin_qq_watchdog.main import QQWatchdogPlugin
-from astrbot_plugin_qq_watchdog.web_mixin import (
+from astrbot_plugin_qq_watchdog.core.main import QQWatchdogPlugin
+from astrbot_plugin_qq_watchdog.core.web_mixin import (
     SETTINGS_EXPORT_KIND,
     SETTINGS_EXPORT_VERSION,
 )

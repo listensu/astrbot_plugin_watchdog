@@ -15,7 +15,7 @@ if str(_PARENT) not in sys.path:
 @pytest.fixture(autouse=True)
 def _stub_external_connectivity(monkeypatch):
     """所有用例默认把外网连通性探测桩为「未判定」；归因用例自行覆盖。"""
-    from astrbot_plugin_qq_watchdog import probe as probe_mod
+    from astrbot_plugin_qq_watchdog.core import probe as probe_mod
 
     async def _fake(urls, timeout=3.0):  # noqa: ARG001
         return probe_mod.ConnectivityResult(reachable=None, reason="test stub")

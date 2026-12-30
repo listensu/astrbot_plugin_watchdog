@@ -16,19 +16,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from astrbot.api.star import StarTools  # noqa: E402
-from astrbot_plugin_qq_watchdog.i18n import format_duration  # noqa: E402
-from astrbot_plugin_qq_watchdog.main import (  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.i18n import format_duration  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.main import (  # noqa: E402
     QQWatchdogPlugin,
     _day_key,
     _in_quiet_hours,
     _is_quiet_now,
     _parse_weekdays,
 )
-from astrbot_plugin_qq_watchdog.notifiers.platform import PlatformNotifier  # noqa: E402
-from astrbot_plugin_qq_watchdog.notifiers.webhook import WebhookNotifier  # noqa: E402
-from astrbot_plugin_qq_watchdog.probe import PlatformProbe  # noqa: E402
-from astrbot_plugin_qq_watchdog.probe import ProbeResult  # noqa: E402
-from astrbot_plugin_qq_watchdog.state_machine import WatchState  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.notifiers.platform import PlatformNotifier  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.notifiers.webhook import WebhookNotifier  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.probe import PlatformProbe  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.probe import ProbeResult  # noqa: E402
+from astrbot_plugin_qq_watchdog.core.state_machine import WatchState  # noqa: E402
 
 
 class FakeInst:

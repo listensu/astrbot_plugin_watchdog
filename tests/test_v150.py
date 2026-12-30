@@ -6,8 +6,8 @@ from datetime import datetime
 from unittest.mock import Mock
 import pytest
 from test_fourth_tier import make_plugin, FakeProbe, FakeInst
-from astrbot_plugin_qq_watchdog.probe import PlatformProbe
-from astrbot_plugin_qq_watchdog.store import WatchStore
+from astrbot_plugin_qq_watchdog.core.probe import PlatformProbe
+from astrbot_plugin_qq_watchdog.core.store import WatchStore
 
 
 class Channel:
@@ -190,7 +190,7 @@ def test_report_queue_dedup_delivery(p):
 
 
 def test_usage_catchup_uses_original_range(p, monkeypatch):
-    from astrbot_plugin_qq_watchdog import usage_mixin
+    from astrbot_plugin_qq_watchdog.core import usage_mixin
 
     p.config.update(usage_daily_enable=True, usage_daily_time="23:00")
     p.context.get_db = lambda: object()
@@ -300,7 +300,7 @@ def test_bound_and_isolate_probes(p):
 
 
 def test_napcat_sample(monkeypatch):
-    from astrbot_plugin_qq_watchdog import sysinfo
+    from astrbot_plugin_qq_watchdog.core import sysinfo
 
     proc = Mock(pid=4, info={"name": "node.exe"})
     proc.cmdline.return_value = ["node", "NapCat.Shell/main.js"]
@@ -358,7 +358,7 @@ def test_recovery_straddles_maintenance(p):
 
 
 def test_http_explicit_offline(monkeypatch):
-    from astrbot_plugin_qq_watchdog import probe as mod
+    from astrbot_plugin_qq_watchdog.core import probe as mod
     from unittest.mock import AsyncMock, MagicMock
 
     client = MagicMock()
