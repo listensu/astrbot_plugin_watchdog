@@ -50,7 +50,7 @@ def test_html_ids_unique_and_match_js_references() -> None:
 
 def test_data_act_values_are_supported_and_backup_controls_present() -> None:
     html, _css, js = _assets()
-    web_py = (ROOT / "web_mixin.py").read_text(encoding="utf-8")
+    web_py = (ROOT / "core" / "web_mixin.py").read_text(encoding="utf-8")
     backend_actions = set(re.findall(r'if action == "([a-z_]+)"', web_py))
     frontend_only = {"refresh", "reload_settings", "save_settings"}
     html_acts = set(re.findall(r'data-act="([a-z_]+)"', html))
